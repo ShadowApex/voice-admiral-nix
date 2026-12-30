@@ -1,6 +1,6 @@
 # Voice Admiral
 
-A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](https://github.com/badlogic/pi-mono) answers, and [`kitten-tts-2-cpp`](https://github.com/KittenML/kitten-tts-2-cpp) speaks the reply (with a freedesktop notification popup). See [PLAN.md](PLAN.md) for the design.
+A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](https://github.com/earendil-works/pi) answers, and [`kitten-tts-2-cpp`](https://github.com/KittenML/kitten-tts-2-cpp) speaks the reply (with a freedesktop notification popup). See [PLAN.md](PLAN.md) for the design.
 
 ## Components
 
