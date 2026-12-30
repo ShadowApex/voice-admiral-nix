@@ -9,6 +9,11 @@
   openssl,
   git,
   python3Packages,
+  shaderc,
+  spirv-headers,
+  vulkan-headers,
+  vulkan-loader,
+  vulkanSupport ? true,
 }:
 
 let
@@ -68,12 +73,12 @@ stdenv.mkDerivation {
     pkg-config
     python3
     git
-  ];
+  ] ++ lib.optionals vulkanSupport [ shaderc ]; # glslc for the ggml shader generator
 
   buildInputs = [
     openssl
     torch
-  ];
+  ] ++ lib.optionals vulkanSupport [ spirv-headers vulkan-headers vulkan-loader ];
 
   cmakeFlags = [
     "-DCMAKE_BUILD_TYPE=Release"
@@ -82,6 +87,7 @@ stdenv.mkDerivation {
     "-DCMAKE_CXX_STANDARD_REQUIRED=ON"
     "-DGGML_CUDA=OFF"
     "-DGGML_METAL=OFF"
+    "-DGGML_VULKAN=${if vulkanSupport then "ON" else "OFF"}"
     "-DLLAMA_BUILD_KITTEN_TTS=ON"
     "-DLLAMA_BUILD_SERVER=OFF"
     "-DLLAMA_BUILD_TESTS=OFF"
@@ -89,6 +95,19 @@ stdenv.mkDerivation {
     "-DKITTEN_DATA_DIR=${grammarData}"
     "-DCMAKE_PREFIX_PATH=${torchCmake}"
   ];
+
+  # The CLI hardcodes CPU-only inference; make Vulkan offload the default
+  # (llama.cpp falls back to CPU when no Vulkan device exists) with a
+  # --n-gpu-layers override.
+  patchPhase = lib.optionalString vulkanSupport ''
+    runHook prePatch
+    substituteInPlace tools/kitten-tts/main.cpp \
+      --replace-fail '"--chunk-gap","--report"' '"--chunk-gap","--n-gpu-layers","--report"' \
+      --replace-fail 'mp.n_gpu_layers=0;' 'mp.n_gpu_layers=std::stoi(get("--n-gpu-layers","-1"));' \
+      --replace-fail 'KittenTTS2 CPU inference' 'KittenTTS2 inference (Vulkan by default)' \
+      --replace-fail '"  --threads N --decoder-threads N' '"  --threads N --decoder-threads N --n-gpu-layers N (-1 all on Vulkan, 0 CPU)'
+    runHook postPatch
+  '';
 
   # Only build the kitten-tts CLI, not the rest of the llama.cpp tools.
   buildPhase = ''
@@ -122,7 +141,7 @@ stdenv.mkDerivation {
   };
 
   meta = {
-    description = "CPU-focused C++ inference for KittenTTS2 speech synthesis";
+    description = "C++ inference for KittenTTS2 speech synthesis (Vulkan-accelerated by default)";
     homepage = "https://github.com/KittenML/kitten-tts-2-cpp";
     license = with lib.licenses; [ asl20 mit ];
     mainProgram = "kitten-tts";
