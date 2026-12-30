@@ -114,6 +114,7 @@
                 test "${svc.serviceConfig.ExecStart}" = "${pkgs.voice-admiral}/bin/voice-admiral"
                 test -x "${pkgs.voice-admiral}/bin/voice-admiral"
                 test "${svc.environment.VOICE_ADMIRAL_TTS_BACKEND}" = piper
+                test "${svc.environment.VOICE_ADMIRAL_WAKE_SILENCE_END}" = 1
                 test -n "${svc.environment.VOICE_ADMIRAL_PIPER_MODEL}"
                 test "${kittenSvc.environment.VOICE_ADMIRAL_TTS_BACKEND}" = kitten
                 test "${kittenSvc.environment.VOICE_ADMIRAL_VOICE}" = Bella

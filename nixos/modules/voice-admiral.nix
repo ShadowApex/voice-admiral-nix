@@ -25,6 +25,9 @@ let
 in
 {
   imports = [
+    (lib.mkRemovedOptionModule (optionPath ++ [ "listenChunk" ])
+      "The wake-word phase now records with svar like conversations, so fixed-size arecord chunks no longer exist. Tune wakeSilenceEnd and vadThreshold instead."
+    )
     (kittenOption "voice" "voice")
     (kittenOption "preset" "preset")
     (kittenOption "ttsModel" "model")
@@ -141,11 +144,11 @@ in
       description = "Seconds of silence after which the assistant goes back to sleep.";
     };
 
-    listenChunk = lib.mkOption {
-      type = lib.types.ints.unsigned;
-      default = 4;
+    wakeSilenceEnd = lib.mkOption {
+      type = lib.types.number;
+      default = 1;
       apply = toString;
-      description = "Seconds of microphone audio transcribed per wake-word listen step.";
+      description = "Seconds of trailing silence that mark the end of a wake-phrase recording. Keep it short so the greeting is responsive.";
     };
 
     silenceEnd = lib.mkOption {
@@ -173,7 +176,7 @@ in
       type = lib.types.ints.unsigned;
       default = 30;
       apply = toString;
-      description = "Hard cap in seconds on a single spoken utterance during a conversation.";
+      description = "Hard cap in seconds on a single recording, in the wake-word phase and during a conversation, so a noisy room cannot keep the microphone open forever.";
     };
 
     whisperModel = lib.mkOption {
@@ -235,7 +238,7 @@ in
         VOICE_ADMIRAL_FAREWELL = cfg.farewell;
         VOICE_ADMIRAL_TTS_BACKEND = cfg.ttsBackend;
         VOICE_ADMIRAL_IDLE_TIMEOUT = cfg.idleTimeout;
-        VOICE_ADMIRAL_LISTEN_CHUNK = cfg.listenChunk;
+        VOICE_ADMIRAL_WAKE_SILENCE_END = cfg.wakeSilenceEnd;
         VOICE_ADMIRAL_SILENCE_END = cfg.silenceEnd;
         VOICE_ADMIRAL_VAD_THRESHOLD = cfg.vadThreshold;
         VOICE_ADMIRAL_MAX_UTTERANCE = cfg.maxUtterance;

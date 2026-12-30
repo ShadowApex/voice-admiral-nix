@@ -6,7 +6,6 @@
   piper-tts,
   kitten-tts-2-cpp,
   ffmpeg_7,
-  alsa-utils,
   svar,
   gawk,
   libnotify,
@@ -21,7 +20,6 @@ let
     piper-tts
     kitten-tts-2-cpp
     ffmpeg_7
-    alsa-utils
     svar
     gawk
     libnotify

@@ -3,9 +3,10 @@
 #
 # Voice Admiral — wake-word voice assistant.
 #
-# Loop: listen for a wake phrase (whisper.cpp) -> greet (piper-tts or
-# kitten-tts) -> transcribe the user's request -> ask pi (persistent session
-# per wake cycle) -> speak the answer and show a desktop notification.
+# Loop: wait for speech (svar), transcribe it (whisper.cpp), and wake on the
+# wake phrase -> greet (piper/kitten TTS) -> transcribe the user's request ->
+# ask pi (persistent session per wake cycle) -> speak the answer and show a
+# desktop notification.
 # Returns to wake-word listening after "Go to sleep" or an idle timeout.
 #
 # All knobs are environment variables, normally set by the NixOS module.
@@ -21,10 +22,10 @@ TTS_BACKEND="${VOICE_ADMIRAL_TTS_BACKEND:-piper}" # piper | kitten
 VOICE="${VOICE_ADMIRAL_VOICE:-Kiki}"
 PRESET="${VOICE_ADMIRAL_PRESET:-expressive}"
 IDLE_TIMEOUT="${VOICE_ADMIRAL_IDLE_TIMEOUT:-60}"   # seconds
-LISTEN_CHUNK="${VOICE_ADMIRAL_LISTEN_CHUNK:-4}"    # seconds per wake-word listen chunk
+WAKE_SILENCE_END="${VOICE_ADMIRAL_WAKE_SILENCE_END:-1}" # trailing silence (s) ending a wake-phrase clip
 SILENCE_END="${VOICE_ADMIRAL_SILENCE_END:-2}"      # trailing silence (s) that ends an utterance
 VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:--40}" # svar activation threshold (dB RMS below full scale)
-MAX_UTTERANCE="${VOICE_ADMIRAL_MAX_UTTERANCE:-30}" # hard cap on one utterance (seconds)
+MAX_UTTERANCE="${VOICE_ADMIRAL_MAX_UTTERANCE:-30}" # hard cap on one recording (seconds)
 TTS_MAX_CHARS="${VOICE_ADMIRAL_TTS_MAX_CHARS-400}" # cap on characters spoken per answer (0 disables)
 WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
 DEBUG="${VOICE_ADMIRAL_DEBUG:-}"
@@ -83,7 +84,6 @@ esac
 
 require whisper-cli
 require ffplay
-require arecord
 require svar
 require awk
 require pi
@@ -177,27 +177,6 @@ notify() {
 }
 
 # ------------------------------------------------------------------ input --
-listen() {
-  # Record one chunk of audio and return its transcription on stdout.
-  local seconds="$1"
-  local wav="$work_dir/chunk.wav"
-  local transcript
-  debug "listen: recording ${seconds}s"
-  rm -f "$wav"
-  if ! arecord -q -r 16000 -c 1 -f S16_LE -d "$seconds" "$wav" 2>"$work_dir/arecord.err"; then
-    debug "listen: arecord failed: $(<"$work_dir/arecord.err")"
-    sleep 1
-    return 0
-  fi
-  [ -s "$wav" ] || {
-    debug "listen: no audio captured"
-    return 0
-  }
-  transcript="$(transcribe "$wav")"
-  debug "listen: transcript: ${transcript:-<empty>}"
-  printf '%s\n' "$transcript"
-}
-
 transcribe() {
   # Transcribe a wav file and return the text on stdout. Whisper emits
   # bracket-only hallucinations ((baby cooing), [Silence], ...) for noise,
@@ -208,23 +187,25 @@ transcribe() {
 }
 
 listen_utterance() {
-  # Wait for the user to start talking, then record until SILENCE_END seconds
+  # Wait for the user to start talking, then record until silence_end seconds
   # of trailing silence (or max_seconds of total wait + speech, whichever
   # comes first) and return the transcription of the utterance on stdout.
-  # Prints nothing when no utterance was detected.
+  # silence_end defaults to SILENCE_END. Prints nothing when no utterance was
+  # detected.
   #
   # svar records only while the microphone level exceeds VAD_THRESHOLD and
-  # keeps writing for its -o fadeout (SILENCE_END) afterwards. It runs until
+  # keeps writing for its -o fadeout (silence_end) afterwards. It runs until
   # stopped and creates its output file on the first trigger, so poll that
   # file: once it exists and stops growing (the fadeout has elapsed), stop
   # svar with SIGTERM, which flushes the wav and writes its header.
   local max_seconds="$1"
+  local silence_end="${2:-$SILENCE_END}"
   local wav="$work_dir/utterance.wav"
   local transcript
-  debug "listen: waiting for utterance (max ${max_seconds}s, silence-end ${SILENCE_END}s)"
+  debug "listen: waiting for utterance (max ${max_seconds}s, silence-end ${silence_end}s)"
   rm -f "$wav"
   svar -t wav -r 16000 -c 1 -f s16le -l "$VAD_THRESHOLD" \
-    -o "$SILENCE_END" "$work_dir/utterance" \
+    -o "$silence_end" "$work_dir/utterance" \
     >"$work_dir/svar.log" 2>&1 &
   local svar_pid=$! status=0
   local deadline=$(( $(date +%s) + max_seconds ))
@@ -315,7 +296,7 @@ conversation() {
 printf 'voice-admiral: listening for wake phrase %q (model: %s)\n' "$WAKE_PHRASE" "$WHISPER_MODEL" >&2
 
 while :; do
-  text="$(listen "$LISTEN_CHUNK")"
+  text="$(listen_utterance "$MAX_UTTERANCE" "$WAKE_SILENCE_END")"
   if [ -n "${text//[[:space:]]/}" ] &&
     [[ "$(printf '%s' "$text" | lower)" == *"$WAKE_PHRASE_LC"* ]]; then
     debug "wake phrase detected"

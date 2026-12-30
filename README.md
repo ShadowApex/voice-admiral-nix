@@ -8,7 +8,7 @@ A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](htt
 |---|---|---|
 | `whisper-cpp-vulkan` | speech-to-text (wake phrase + dictation, Vulkan backend) | nixpkgs |
 | `pi` (`pi-coding-agent`) | AI inference and tool calls | nixpkgs |
-| `svar` | voice-activated recording of the user's utterance | this flake (not in nixpkgs) |
+| `svar` | voice-activated recording, both wake-word listening and user utterances | this flake (not in nixpkgs) |
 | `piper-tts` | default text-to-speech | nixpkgs |
 | `piper-voice-en-us-ryan-high` | default Piper voice (CC BY-NC-SA 4.0) | this flake (Hugging Face) |
 | `kitten-tts-2-cpp` | optional expressive text-to-speech | this flake (not in nixpkgs) |
@@ -95,7 +95,7 @@ The model assets (~1.6 GB for KittenTTS, ~115 MB for the Piper voice) are fetche
 
 ## Conversation flow
 
-1. Wait: transcribe short mic chunks until the wake phrase appears.
+1. Wait: `svar` records each burst of speech (up to `maxUtterance` seconds), transcribes it, and wakes the assistant when the transcript contains the wake phrase.
 2. Speak the greeting; open a fresh `pi --session-id` conversation.
 3. Each turn: wait for you to start talking (svar voice-activated recording), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, plus KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))` when the kitten backend is selected) → speak with the configured backend, play via `ffplay`, and `notify-send` the text.
 4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell and return to step 1 (the pi session is not reused).
@@ -104,10 +104,11 @@ The model assets (~1.6 GB for KittenTTS, ~115 MB for the Piper voice) are fetche
 
 | Option | Env var | Default | Meaning |
 |---|---|---|---|
+| `wakeSilenceEnd` | `VOICE_ADMIRAL_WAKE_SILENCE_END` | `1` | Seconds of trailing silence that end a wake-phrase recording. Keep it short so the greeting is responsive. |
 | `silenceEnd` | `VOICE_ADMIRAL_SILENCE_END` | `2` | Seconds of trailing silence that end an utterance. Raise it if the assistant interrupts you mid-thought. |
 | `vadThreshold` | `VOICE_ADMIRAL_VAD_THRESHOLD` | `-40` | svar activation threshold, in dB RMS relative to full scale (negative). Lower it (more negative) if room noise keeps the assistant listening, raise it (towards 0) if quiet speech never triggers. `svar --sig-meter` shows the live signal level. |
 | `maxUtterance` | `VOICE_ADMIRAL_MAX_UTTERANCE` | `30` | Hard cap on one utterance, so a noisy room cannot keep the microphone open forever. |
 
 svar records only while the live 100 ms signal RMS exceeds the threshold, and keeps a `silenceEnd`-second fadeout after the level drops, so short pauses inside an utterance are tolerated and the recording stops by itself.
 
-The wake-word phase is unchanged: it still transcribes `listenChunk`-sized chunks. `arecord` handles that; `svar` (also in the package's runtime PATH) handles the VAD recording.
+The wake-word phase uses the same `svar` recording path as conversations, so whisper only transcribes speech instead of fixed `listenChunk`-sized chunks of silence. The old `listenChunk` option was removed; tune `wakeSilenceEnd` and `vadThreshold` instead.
