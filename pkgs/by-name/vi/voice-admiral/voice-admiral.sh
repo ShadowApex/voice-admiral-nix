@@ -31,6 +31,7 @@ DEBUG="${VOICE_ADMIRAL_DEBUG:-}"
 WHISPER_MODEL="${VOICE_ADMIRAL_WHISPER_MODEL:-}" # ggml model .bin
 TTS_ASSETS="${VOICE_ADMIRAL_TTS_ASSETS_DIR:-}"   # --assets dir
 TTS_DATA="${VOICE_ADMIRAL_TTS_DATA_DIR:-}"       # grammar data dir
+TTS_DECODER="${VOICE_ADMIRAL_TTS_DECODER:-}"     # --decoder (default|student_w4)
 RESPONSE_WAV="${VOICE_ADMIRAL_RESPONSE_WAV:-/tmp/response.wav}"
 STATE_DIR="${VOICE_ADMIRAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/voice-admiral}"
 NOTIFY_APP_NAME="${VOICE_ADMIRAL_NOTIFY_APP_NAME:-Voice Admiral}"
@@ -116,6 +117,7 @@ speak() {
   local args=(--text "$text" --voice "$VOICE" --preset "$PRESET" --output "$out")
   [ -n "$TTS_ASSETS" ] && args+=(--assets "$TTS_ASSETS")
   [ -n "$TTS_DATA" ] && args+=(--data "$TTS_DATA")
+  [ -n "$TTS_DECODER" ] && args+=(--decoder "$TTS_DECODER")
   debug "speak: $text"
   if kitten-tts "${args[@]}" >"$work_dir/kitten-tts.log" 2>&1; then
     if [ -n "$notification" ]; then

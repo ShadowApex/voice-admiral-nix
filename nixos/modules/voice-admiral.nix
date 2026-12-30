@@ -112,6 +112,18 @@ in
       description = "Directory with the KittenTTS2 native assets (passed as --assets).";
     };
 
+    ttsDecoder = lib.mkOption {
+      type = lib.types.enum [
+        "default"
+        "student_w4"
+      ];
+      default = "student_w4";
+      description = ''
+        KittenTTS2 waveform decoder, passed as --decoder. The distilled
+        student_w4 decoder is smaller and synthesizes faster than default.
+      '';
+    };
+
     ttsGrammarData = lib.mkOption {
       type = lib.types.path;
       default = pkgs.kitten-tts-2-cpp.grammarData;
@@ -169,6 +181,7 @@ in
         VOICE_ADMIRAL_WHISPER_LANGUAGE = cfg.whisperLanguage;
         VOICE_ADMIRAL_TTS_ASSETS_DIR = cfg.ttsModel;
         VOICE_ADMIRAL_TTS_DATA_DIR = cfg.ttsGrammarData;
+        VOICE_ADMIRAL_TTS_DECODER = cfg.ttsDecoder;
         VOICE_ADMIRAL_NOTIFY_APP_NAME = cfg.notifyAppName;
       }
       // lib.optionalAttrs cfg.debug {
