@@ -73,12 +73,18 @@ stdenv.mkDerivation {
     pkg-config
     python3
     git
-  ] ++ lib.optionals vulkanSupport [ shaderc ]; # glslc for the ggml shader generator
+  ]
+  ++ lib.optionals vulkanSupport [ shaderc ]; # glslc for the ggml shader generator
 
   buildInputs = [
     openssl
     torch
-  ] ++ lib.optionals vulkanSupport [ spirv-headers vulkan-headers vulkan-loader ];
+  ]
+  ++ lib.optionals vulkanSupport [
+    spirv-headers
+    vulkan-headers
+    vulkan-loader
+  ];
 
   cmakeFlags = [
     "-DCMAKE_BUILD_TYPE=Release"
@@ -96,16 +102,16 @@ stdenv.mkDerivation {
     "-DCMAKE_PREFIX_PATH=${torchCmake}"
   ];
 
-  # The CLI hardcodes CPU-only inference; make Vulkan offload the default
-  # (llama.cpp falls back to CPU when no Vulkan device exists) with a
-  # --n-gpu-layers override.
+  # Expose a --n-gpu-layers override while keeping CPU inference the
+  # default: Vulkan offload (n_gpu_layers -1) makes the model emit silent
+  # audio with the shipped GGUF.
   patchPhase = lib.optionalString vulkanSupport ''
     runHook prePatch
     substituteInPlace tools/kitten-tts/main.cpp \
       --replace-fail '"--chunk-gap","--report"' '"--chunk-gap","--n-gpu-layers","--report"' \
-      --replace-fail 'mp.n_gpu_layers=0;' 'mp.n_gpu_layers=std::stoi(get("--n-gpu-layers","-1"));' \
-      --replace-fail 'KittenTTS2 CPU inference' 'KittenTTS2 inference (Vulkan by default)' \
-      --replace-fail '"  --threads N --decoder-threads N' '"  --threads N --decoder-threads N --n-gpu-layers N (-1 all on Vulkan, 0 CPU)'
+      --replace-fail 'mp.n_gpu_layers=0;' 'mp.n_gpu_layers=std::stoi(get("--n-gpu-layers","0"));' \
+      --replace-fail 'KittenTTS2 CPU inference' 'KittenTTS2 inference (CPU by default)' \
+      --replace-fail '"  --threads N --decoder-threads N' '"  --threads N --decoder-threads N --n-gpu-layers N (-1 all on Vulkan, 0 CPU default)'
     runHook postPatch
   '';
 
@@ -141,9 +147,12 @@ stdenv.mkDerivation {
   };
 
   meta = {
-    description = "C++ inference for KittenTTS2 speech synthesis (Vulkan-accelerated by default)";
+    description = "C++ inference for KittenTTS2 speech synthesis (CPU by default; Vulkan via --n-gpu-layers)";
     homepage = "https://github.com/KittenML/kitten-tts-2-cpp";
-    license = with lib.licenses; [ asl20 mit ];
+    license = with lib.licenses; [
+      asl20
+      mit
+    ];
     mainProgram = "kitten-tts";
     platforms = lib.platforms.linux;
   };

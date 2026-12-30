@@ -117,7 +117,7 @@ speak() {
   [ -n "$TTS_ASSETS" ] && args+=(--assets "$TTS_ASSETS")
   [ -n "$TTS_DATA" ] && args+=(--data "$TTS_DATA")
   debug "speak: $text"
-  if kitten-tts "${args[@]}" >/dev/null 2>&1; then
+  if kitten-tts "${args[@]}" >"$work_dir/kitten-tts.log" 2>&1; then
     if [ -n "$notification" ]; then
       notify "$notification"
     fi
@@ -125,6 +125,7 @@ speak() {
     ffplay -nodisp -autoexit -loglevel quiet "$out" 2>/dev/null || true
   else
     printf 'voice-admiral: kitten-tts failed for text: %s\n' "$text" >&2
+    tail -n 5 "$work_dir/kitten-tts.log" >&2
   fi
 }
 
