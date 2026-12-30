@@ -40,7 +40,8 @@ RESPONSE_WAV="${VOICE_ADMIRAL_RESPONSE_WAV:-/tmp/response.wav}"
 STATE_DIR="${VOICE_ADMIRAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/voice-admiral}"
 NOTIFY_APP_NAME="${VOICE_ADMIRAL_NOTIFY_APP_NAME:-Voice Admiral}"
 
-SYSTEM_PROMPT_HEAD='Your answer will be piped into a text-to-speech tool. Do not format the text with markdown or other types of formatting.'
+SYSTEM_PROMPT_HEAD='You are a voice assistant. Your answer will be piped into a text-to-speech tool. Do not format the text with markdown or other types of formatting.'
+SYSTEM_PROMPT_SHELL=' When you run shell commands, wrap any that may take a while or could hang in timeout, e.g. "timeout 30 <command>". When the user asks you to start an interactive application, launch it detached so it does not block you, e.g. "setsid <command> >/dev/null 2>&1 &".'
 SYSTEM_PROMPT_TAIL='Keep answers short and conversational; they are spoken, not read. Keep them terse.'
 KITTEN_EXPRESSION_PROMPT=' The text-to-speech tool does, however, support expression control. Use it sparingly and only when it fits the conversation:
 - Emotion: a leading tag sets the emotion for the whole line, e.g. "[joyful] We actually won the grant!". Recognised tags: [angry] [contemplative] [excited] [joyful] [mundane] [nervous] [sad] [stern] [surprised] [tender].
@@ -50,9 +51,9 @@ Example: "[joyful] We actually won the grant <laugh> I can (((hardly))) believe 
 
 # Piper reads plain text, so only KittenTTS is told about expression tags.
 if [ "$TTS_BACKEND" = kitten ]; then
-  DEFAULT_SYSTEM_PROMPT="$SYSTEM_PROMPT_HEAD$KITTEN_EXPRESSION_PROMPT $SYSTEM_PROMPT_TAIL"
+  DEFAULT_SYSTEM_PROMPT="$SYSTEM_PROMPT_HEAD$SYSTEM_PROMPT_SHELL$KITTEN_EXPRESSION_PROMPT $SYSTEM_PROMPT_TAIL"
 else
-  DEFAULT_SYSTEM_PROMPT="$SYSTEM_PROMPT_HEAD $SYSTEM_PROMPT_TAIL"
+  DEFAULT_SYSTEM_PROMPT="$SYSTEM_PROMPT_HEAD$SYSTEM_PROMPT_SHELL $SYSTEM_PROMPT_TAIL"
 fi
 
 PI_SYSTEM_PROMPT="${VOICE_ADMIRAL_PI_SYSTEM_PROMPT:-$DEFAULT_SYSTEM_PROMPT}"
