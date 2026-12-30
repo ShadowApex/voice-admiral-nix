@@ -96,9 +96,9 @@ The model assets (~1.6 GB for KittenTTS, ~115 MB for the Piper voice) are fetche
 ## Conversation flow
 
 1. Wait: `svar` records each burst of speech (up to `maxUtterance` seconds), transcribes it, and wakes the assistant when the transcript contains the wake phrase.
-2. Speak the greeting; open a fresh `pi --session-id` conversation.
+2. Speak the greeting (also shown as a notification); open a fresh `pi --session-id` conversation.
 3. Each turn: wait for you to start talking (svar voice-activated recording), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, plus KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))` when the kitten backend is selected) → speak with the configured backend, play via `ffplay`, and `notify-send` the text.
-4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell and return to step 1 (the pi session is not reused).
+4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell (also shown as a notification) and return to step 1 (the pi session is not reused).
 
 ## Tuning speech detection
 

@@ -250,7 +250,7 @@ listen_utterance() {
 
 # ---------------------------------------------------------------- session --
 conversation() {
-  speak "$GREETING"
+  speak "$GREETING" "Admiral: $GREETING"
   # One pi session id per wake cycle: context persists across turns and is
   # dropped when the service goes back to sleep.
   local session_id
@@ -264,7 +264,7 @@ conversation() {
     remaining=$((IDLE_TIMEOUT - (now - last_activity)))
     if [ "$remaining" -le 0 ]; then
       debug "conversation: idle timeout after ${IDLE_TIMEOUT}s"
-      speak "$FAREWELL"
+      speak "$FAREWELL" "Admiral: $FAREWELL"
       return 0
     fi
     [ "$remaining" -gt "$MAX_UTTERANCE" ] && remaining="$MAX_UTTERANCE"
@@ -277,7 +277,7 @@ conversation() {
 
     if [[ "$(printf '%s' "$text" | lower)" == *"$SLEEP_PHRASE_LC"* ]]; then
       debug "conversation: sleep phrase detected"
-      speak "$FAREWELL"
+      speak "$FAREWELL" "Admiral: $FAREWELL"
       return 0
     fi
 
