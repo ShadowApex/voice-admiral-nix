@@ -106,7 +106,11 @@ listen() {
     local transcript
     debug "listen: recording ${seconds}s"
     rm -f "$wav"
-    arecord -q -r 16000 -c 1 -f S16LE -d "$seconds" "$wav" 2>/dev/null || return 0
+    if ! arecord -q -r 16000 -c 1 -f S16_LE -d "$seconds" "$wav" 2>"$work_dir/arecord.err"; then
+        debug "listen: arecord failed: $(<"$work_dir/arecord.err")"
+        sleep 1
+        return 0
+    fi
     [ -s "$wav" ] || { debug "listen: no audio captured"; return 0; }
     transcript="$(whisper-cli -m "$WHISPER_MODEL" -l "$WHISPER_LANGUAGE" -np -nt -t "${VOICE_ADMIRAL_WHISPER_THREADS:-$(nproc)}" "$wav" 2>/dev/null \
         | grep -v '^[[:space:]]*$' || true)"
