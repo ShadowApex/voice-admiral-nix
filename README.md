@@ -65,5 +65,15 @@ The model assets (~1.6 GB) are fetched into the Nix store on first build; after 
 
 1. Wait: transcribe short mic chunks until the wake phrase appears.
 2. Speak the greeting; open a fresh `pi --session-id` conversation.
-3. Each turn: transcribe → ask `pi` (with a TTS-shaped system prompt, including KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))`) → speak with `--preset expressive`, play via `ffplay`, and `notify-send` the text.
+3. Each turn: wait for you to start talking (sox silence detection), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, including KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))`) → speak with `--preset expressive`, play via `ffplay`, and `notify-send` the text.
 4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell and return to step 1 (the pi session is not reused).
+
+## Tuning end-of-speech detection
+
+| Option | Env var | Default | Meaning |
+|---|---|---|---|
+| `silenceEnd` | `VOICE_ADMIRAL_SILENCE_END` | `1` | Seconds of trailing silence that end an utterance. Raise it if the assistant interrupts you mid-thought. |
+| `vadThreshold` | `VOICE_ADMIRAL_VAD_THRESHOLD` | `2%` | sox silence threshold (percent of full scale). Raise it if room noise keeps the assistant listening, lower it if quiet speech never triggers. |
+| `maxUtterance` | `VOICE_ADMIRAL_MAX_UTTERANCE` | `30` | Hard cap on one utterance, so a noisy room cannot keep the microphone open forever. |
+
+The wake-word phase is unchanged: it still transcribes `listenChunk`-sized chunks. `arecord` handles that; `sox` (also in the package's runtime PATH) handles the VAD recording.

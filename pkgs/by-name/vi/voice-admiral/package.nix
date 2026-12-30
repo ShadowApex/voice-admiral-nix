@@ -6,6 +6,7 @@
   kitten-tts-2-cpp,
   ffmpeg_7,
   alsa-utils,
+  sox,
   libnotify,
   pi-coding-agent,
 }:
@@ -21,6 +22,7 @@ runCommand "voice-admiral"
       kitten-tts-2-cpp
       ffmpeg_7
       alsa-utils
+      sox
       libnotify
       pi-coding-agent
     ];
@@ -43,6 +45,7 @@ runCommand "voice-admiral"
           kitten-tts-2-cpp
           ffmpeg_7
           alsa-utils
+          sox
           libnotify
           pi-coding-agent
         ])

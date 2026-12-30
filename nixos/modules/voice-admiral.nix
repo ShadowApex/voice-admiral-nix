@@ -63,7 +63,27 @@ in
       type = lib.types.ints.unsigned;
       default = 4;
       apply = toString;
-      description = "Seconds of microphone audio transcribed per listen step.";
+      description = "Seconds of microphone audio transcribed per wake-word listen step.";
+    };
+
+    silenceEnd = lib.mkOption {
+      type = lib.types.number;
+      default = 1;
+      apply = toString;
+      description = "Seconds of trailing silence that mark the end of the user's utterance during a conversation.";
+    };
+
+    vadThreshold = lib.mkOption {
+      type = lib.types.str;
+      default = "2%";
+      description = "sox silence-detection threshold (percent of full scale) used to detect speech during a conversation.";
+    };
+
+    maxUtterance = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 30;
+      apply = toString;
+      description = "Hard cap in seconds on a single spoken utterance during a conversation.";
     };
 
     whisperModel = lib.mkOption {
@@ -134,6 +154,9 @@ in
         VOICE_ADMIRAL_PRESET = cfg.preset;
         VOICE_ADMIRAL_IDLE_TIMEOUT = cfg.idleTimeout;
         VOICE_ADMIRAL_LISTEN_CHUNK = cfg.listenChunk;
+        VOICE_ADMIRAL_SILENCE_END = cfg.silenceEnd;
+        VOICE_ADMIRAL_VAD_THRESHOLD = cfg.vadThreshold;
+        VOICE_ADMIRAL_MAX_UTTERANCE = cfg.maxUtterance;
         VOICE_ADMIRAL_WHISPER_MODEL = cfg.whisperModel;
         VOICE_ADMIRAL_WHISPER_LANGUAGE = cfg.whisperLanguage;
         VOICE_ADMIRAL_TTS_ASSETS_DIR = cfg.ttsModel;

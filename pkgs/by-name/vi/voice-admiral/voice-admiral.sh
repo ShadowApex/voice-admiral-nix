@@ -20,7 +20,10 @@ FAREWELL="${VOICE_ADMIRAL_FAREWELL:-Going to sleep.}"
 VOICE="${VOICE_ADMIRAL_VOICE:-Kiki}"
 PRESET="${VOICE_ADMIRAL_PRESET:-expressive}"
 IDLE_TIMEOUT="${VOICE_ADMIRAL_IDLE_TIMEOUT:-60}"          # seconds
-LISTEN_CHUNK="${VOICE_ADMIRAL_LISTEN_CHUNK:-4}"           # seconds per listen chunk
+LISTEN_CHUNK="${VOICE_ADMIRAL_LISTEN_CHUNK:-4}"           # seconds per wake-word listen chunk
+SILENCE_END="${VOICE_ADMIRAL_SILENCE_END:-1}"             # trailing silence (s) that ends an utterance
+VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:-2%}"        # sox silence threshold (percent of full scale)
+MAX_UTTERANCE="${VOICE_ADMIRAL_MAX_UTTERANCE:-30}"        # hard cap on one utterance (seconds)
 WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
 DEBUG="${VOICE_ADMIRAL_DEBUG:-}"
 
@@ -59,6 +62,7 @@ require whisper-cli
 require kitten-tts
 require ffplay
 require arecord
+require sox
 require pi
 
 if [ -z "$WHISPER_MODEL" ] || [ ! -f "$WHISPER_MODEL" ]; then
@@ -112,8 +116,42 @@ listen() {
         return 0
     fi
     [ -s "$wav" ] || { debug "listen: no audio captured"; return 0; }
-    transcript="$(whisper-cli -m "$WHISPER_MODEL" -l "$WHISPER_LANGUAGE" -np -nt -t "${VOICE_ADMIRAL_WHISPER_THREADS:-$(nproc)}" "$wav" 2>/dev/null \
-        | grep -v '^[[:space:]]*$' || true)"
+    transcript="$(transcribe "$wav")"
+    debug "listen: transcript: ${transcript:-<empty>}"
+    printf '%s\n' "$transcript"
+}
+
+transcribe() {
+    # Transcribe a wav file and return the text on stdout.
+    whisper-cli -m "$WHISPER_MODEL" -l "$WHISPER_LANGUAGE" -np -nt -t "${VOICE_ADMIRAL_WHISPER_THREADS:-$(nproc)}" "$wav" 2>/dev/null \
+        | grep -v '^[[:space:]]*$' || true
+}
+
+listen_utterance() {
+    # Wait for the user to start talking, then record until SILENCE_END seconds
+    # of trailing silence (or max_seconds of total wait + speech, whichever
+    # comes first) and return the transcription of the utterance on stdout.
+    # Prints nothing when no utterance was detected.
+    local max_seconds="$1"
+    local wav="$work_dir/utterance.wav"
+    local transcript
+    debug "listen: waiting for utterance (max ${max_seconds}s, silence-end ${SILENCE_END}s)"
+    rm -f "$wav"
+    if ! sox -q -d -r 16000 -c 1 -b 16 "$wav" \
+        trim 0 "$max_seconds" \
+        silence 1 0.1 "$VAD_THRESHOLD" 1 "$SILENCE_END" "$VAD_THRESHOLD" \
+        2>"$work_dir/sox.err"; then
+        debug "listen: sox failed: $(<"$work_dir/sox.err")"
+        sleep 1
+        return 0
+    fi
+    # 16 kHz 16-bit mono is 32000 bytes/s; a header plus under 0.5 s of audio
+    # means nothing worth transcribing was captured.
+    if [ "$(wc -c <"$wav" 2>/dev/null || echo 0)" -lt 16000 ]; then
+        debug "listen: no utterance detected"
+        return 0
+    fi
+    transcript="$(transcribe "$wav")"
     debug "listen: transcript: ${transcript:-<empty>}"
     printf '%s\n' "$transcript"
 }
@@ -126,28 +164,25 @@ conversation() {
     local session_id
     session_id="$(cat /proc/sys/kernel/random/uuid)"
     debug "conversation: session $session_id"
-    local last_activity now text answer
+    local last_activity now remaining text answer
+    last_activity="$(date +%s)"
 
     while :; do
-        last_activity="$(date +%s)"
-        while :; do
-            now="$(date +%s)"
-            if [ $((now - last_activity)) -ge "$IDLE_TIMEOUT" ]; then
-                debug "conversation: idle timeout after ${IDLE_TIMEOUT}s"
-                speak "$FAREWELL"
-                return 0
-            fi
-            text="$(listen "$LISTEN_CHUNK")"
-            now="$(date +%s)"
-            if [ $((now - last_activity)) -ge "$IDLE_TIMEOUT" ]; then
-                debug "conversation: idle timeout after ${IDLE_TIMEOUT}s"
-                speak "$FAREWELL"
-                return 0
-            fi
-            [ -n "${text//[[:space:]]/}" ] && break
-        done
+        now="$(date +%s)"
+        remaining=$((IDLE_TIMEOUT - (now - last_activity)))
+        if [ "$remaining" -le 0 ]; then
+            debug "conversation: idle timeout after ${IDLE_TIMEOUT}s"
+            speak "$FAREWELL"
+            return 0
+        fi
+        [ "$remaining" -gt "$MAX_UTTERANCE" ] && remaining="$MAX_UTTERANCE"
 
+        text="$(listen_utterance "$remaining")"
+        if [ -z "${text//[[:space:]]/}" ]; then
+            continue
+        fi
         last_activity="$(date +%s)"
+
         if [[ "$(printf '%s' "$text" | lower)" == *"$SLEEP_PHRASE_LC"* ]]; then
             debug "conversation: sleep phrase detected"
             speak "$FAREWELL"
