@@ -6,7 +6,7 @@ A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](htt
 
 | Component | Role | Source |
 |---|---|---|
-| `whisper-cpp` | speech-to-text (wake phrase + dictation) | nixpkgs |
+| `whisper-cpp-vulkan` | speech-to-text (wake phrase + dictation, Vulkan backend) | nixpkgs |
 | `pi` (`pi-coding-agent`) | AI inference and tool calls | nixpkgs |
 | `kitten-tts-2-cpp` | text-to-speech | this flake (not in nixpkgs) |
 | `kitten-tts-2-model` | KittenTTS2 GGUF + decoder + voices | this flake (Hugging Face) |

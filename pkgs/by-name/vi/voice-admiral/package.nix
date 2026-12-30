@@ -2,7 +2,7 @@
   lib,
   runCommand,
   makeWrapper,
-  whisper-cpp,
+  whisper-cpp-vulkan,
   kitten-tts-2-cpp,
   ffmpeg_7,
   alsa-utils,
@@ -19,7 +19,7 @@ runCommand "voice-admiral"
     # Everything the script shells out to, so the systemd service does not
     # depend on the user's PATH.
     passthru.runtimeDeps = [
-      whisper-cpp
+      whisper-cpp-vulkan
       kitten-tts-2-cpp
       ffmpeg_7
       alsa-utils
@@ -43,7 +43,7 @@ runCommand "voice-admiral"
     makeWrapper $out/lib/voice-admiral/voice-admiral.sh $out/bin/voice-admiral \
       --prefix PATH : ${
         lib.makeBinPath ([
-          whisper-cpp
+          whisper-cpp-vulkan
           kitten-tts-2-cpp
           ffmpeg_7
           alsa-utils
