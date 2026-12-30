@@ -23,7 +23,7 @@ PRESET="${VOICE_ADMIRAL_PRESET:-expressive}"
 IDLE_TIMEOUT="${VOICE_ADMIRAL_IDLE_TIMEOUT:-60}"   # seconds
 LISTEN_CHUNK="${VOICE_ADMIRAL_LISTEN_CHUNK:-4}"    # seconds per wake-word listen chunk
 SILENCE_END="${VOICE_ADMIRAL_SILENCE_END:-2}"      # trailing silence (s) that ends an utterance
-VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:-3}"  # sox vad trigger level (dB above the adaptive noise estimate)
+VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:--40}" # svar activation threshold (dB RMS below full scale)
 MAX_UTTERANCE="${VOICE_ADMIRAL_MAX_UTTERANCE:-30}" # hard cap on one utterance (seconds)
 TTS_MAX_CHARS="${VOICE_ADMIRAL_TTS_MAX_CHARS-400}" # cap on characters spoken per answer (0 disables)
 WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
@@ -83,7 +83,7 @@ esac
 require whisper-cli
 require ffplay
 require arecord
-require sox
+require svar
 require awk
 require pi
 
@@ -212,22 +212,48 @@ listen_utterance() {
   # comes first) and return the transcription of the utterance on stdout.
   # Prints nothing when no utterance was detected.
   #
-  # sox's vad effect, unlike its silence filter, tracks the ambient noise
-  # floor by itself, keeps short pauses inside an utterance (-g), and includes
-  # pre-trigger audio (-p) so the first words are not clipped.
+  # svar records only while the microphone level exceeds VAD_THRESHOLD and
+  # keeps writing for its -o fadeout (SILENCE_END) afterwards. It runs until
+  # stopped and creates its output file on the first trigger, so poll that
+  # file: once it exists and stops growing (the fadeout has elapsed), stop
+  # svar with SIGTERM, which flushes the wav and writes its header.
   local max_seconds="$1"
   local wav="$work_dir/utterance.wav"
   local transcript
   debug "listen: waiting for utterance (max ${max_seconds}s, silence-end ${SILENCE_END}s)"
   rm -f "$wav"
-  if ! sox -q -d -r 16000 -c 1 -b 16 "$wav" \
-    trim 0 "$max_seconds" \
-    vad -t "$VAD_THRESHOLD" -s "$SILENCE_END" -g 0.5 -p 0.3 \
-    2>"$work_dir/sox.err"; then
-    debug "listen: sox failed: $(<"$work_dir/sox.err")"
+  svar -t wav -r 16000 -c 1 -f s16le -l "$VAD_THRESHOLD" \
+    -o "$SILENCE_END" "$work_dir/utterance" \
+    >"$work_dir/svar.log" 2>&1 &
+  local svar_pid=$! status=0
+  local deadline=$(( $(date +%s) + max_seconds ))
+  local now size=0 last_size=-1 quiet=0
+
+  while :; do
+    sleep 1
+    now="$(date +%s)"
+    size="$(wc -c <"$wav" 2>/dev/null || echo 0)"
+    if [ "$size" -ne "$last_size" ]; then
+      last_size="$size"
+      quiet=0
+    elif [ "$size" -gt 0 ]; then
+      # No new audio for a second: the fadeout has run out, so the utterance
+      # is complete (during speech the file grows several times per second).
+      quiet=$((quiet + 1))
+    fi
+    [ "$quiet" -ge 1 ] && break
+    [ "$now" -ge "$deadline" ] && break
+    kill -0 "$svar_pid" 2>/dev/null || break
+  done
+
+  kill "$svar_pid" 2>/dev/null || true
+  wait "$svar_pid" 2>/dev/null || status=$?
+  if [ "$size" -eq 0 ] && [ "$status" -ne 143 ]; then
+    debug "listen: svar failed: $(<"$work_dir/svar.log")"
     sleep 1
     return 0
   fi
+
   # 16 kHz 16-bit mono is 32000 bytes/s; a stub of well under a second means
   # no real utterance was captured.
   if [ "$(wc -c <"$wav" 2>/dev/null || echo 0)" -lt 4000 ]; then

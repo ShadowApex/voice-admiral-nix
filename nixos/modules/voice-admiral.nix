@@ -156,10 +156,10 @@ in
     };
 
     vadThreshold = lib.mkOption {
-      type = lib.types.numbers.between 0.1 20.0;
-      default = 3;
+      type = lib.types.numbers.between (-80.0) (-10.0);
+      default = -40;
       apply = toString;
-      description = "sox VAD trigger level, in dB above the adaptive background-noise estimate. Raise it if room noise keeps the assistant listening; lower it if quiet speech never triggers.";
+      description = "svar activation threshold in dB RMS (negative, relative to full scale). Lower it (more negative) if room noise keeps the assistant listening; raise it (towards 0) if quiet speech never triggers. Run `svar --sig-meter` to see the live signal level.";
     };
 
     ttsMaxChars = lib.mkOption {

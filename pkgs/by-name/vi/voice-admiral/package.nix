@@ -7,7 +7,7 @@
   kitten-tts-2-cpp,
   ffmpeg_7,
   alsa-utils,
-  sox,
+  svar,
   gawk,
   libnotify,
   pi-coding-agent,
@@ -22,7 +22,7 @@ let
     kitten-tts-2-cpp
     ffmpeg_7
     alsa-utils
-    sox
+    svar
     gawk
     libnotify
     pi-coding-agent
