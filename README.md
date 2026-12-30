@@ -98,7 +98,6 @@ The model assets (~1.6 GB for KittenTTS, ~115 MB for the Piper voice) are fetche
 1. Wait: `svar` records each burst of speech (up to `maxUtterance` seconds), transcribes it, and wakes the assistant when the transcript contains the wake phrase.
 2. Speak the greeting; open a fresh `pi --session-id` conversation.
 3. Each turn: wait for you to start talking (svar voice-activated recording), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, plus KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))` when the kitten backend is selected) → speak with the configured backend, play via `ffplay`, and `notify-send` the text.
-   While `pi` computes and the answer synthesizes, the microphone stays open: after `bargeInDelay` seconds of the phase, speaking `bargeInMinSpeech` seconds cuts the answer short, the assistant says `bargeInAck`, and listens for the new request. Playback of the spoken answer itself is not interruptible (that would let the assistant's own voice interrupt it).
 4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell and return to step 1 (the pi session is not reused).
 
 ## Tuning speech detection
@@ -109,10 +108,6 @@ The model assets (~1.6 GB for KittenTTS, ~115 MB for the Piper voice) are fetche
 | `silenceEnd` | `VOICE_ADMIRAL_SILENCE_END` | `2` | Seconds of trailing silence that end an utterance. Raise it if the assistant interrupts you mid-thought. |
 | `vadThreshold` | `VOICE_ADMIRAL_VAD_THRESHOLD` | `-40` | svar activation threshold, in dB RMS relative to full scale (negative). Lower it (more negative) if room noise keeps the assistant listening, raise it (towards 0) if quiet speech never triggers. `svar --sig-meter` shows the live signal level. |
 | `maxUtterance` | `VOICE_ADMIRAL_MAX_UTTERANCE` | `30` | Hard cap on one utterance, so a noisy room cannot keep the microphone open forever. |
-| `bargeIn` (enable) | `VOICE_ADMIRAL_BARGE_IN` | enabled | Let the user interrupt `pi` and answer synthesis by speaking. |
-| `bargeInDelay` | `VOICE_ADMIRAL_BARGE_IN_DELAY` | `3` | Seconds a processing phase must run before barge-in is armed. Raise it if the answer keeps getting cut by noise right after you speak. |
-| `bargeInMinSpeech` | `VOICE_ADMIRAL_BARGE_IN_MIN_SPEECH` | `0.5` | Seconds of sustained speech that count as an interruption. Raise it if stray noises keep cutting answers short. |
-| `bargeInAck` | `VOICE_ADMIRAL_BARGE_IN_ACK` | `Yes?` | Phrase spoken when an interrupt lands, before listening for the new request. |
 
 svar records only while the live 100 ms signal RMS exceeds the threshold, and keeps a `silenceEnd`-second fadeout after the level drops, so short pauses inside an utterance are tolerated and the recording stops by itself.
 

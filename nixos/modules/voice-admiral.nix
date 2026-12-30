@@ -179,32 +179,6 @@ in
       description = "Hard cap in seconds on a single recording, in the wake-word phase and during a conversation, so a noisy room cannot keep the microphone open forever.";
     };
 
-    bargeIn = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = "Let the user interrupt the assistant while pi computes an answer and the answer is synthesized, simply by speaking.";
-    };
-
-    bargeInDelay = lib.mkOption {
-      type = lib.types.numbers.between 0 30;
-      default = 3;
-      apply = toString;
-      description = "Seconds a processing phase (pi compute, answer synthesis) must run before barge-in is armed, so the tail of your last utterance and other transient noise do not interrupt the answer.";
-    };
-
-    bargeInMinSpeech = lib.mkOption {
-      type = lib.types.numbers.between 0.1 5.0;
-      default = 0.5;
-      apply = toString;
-      description = "Seconds of sustained speech that count as an interruption. Raise it if stray noises keep cutting answers short.";
-    };
-
-    bargeInAck = lib.mkOption {
-      type = lib.types.str;
-      default = "Yes?";
-      description = "Phrase spoken when the user interrupts, before listening for the new request.";
-    };
-
     whisperModel = lib.mkOption {
       type = lib.types.path;
       default = "${pkgs.whisper-cpp-model-base-en}/share/whisper-cpp/models/ggml-base.en.bin";
@@ -271,10 +245,6 @@ in
         VOICE_ADMIRAL_VAD_THRESHOLD = cfg.vadThreshold;
         VOICE_ADMIRAL_MAX_UTTERANCE = cfg.maxUtterance;
         VOICE_ADMIRAL_TTS_MAX_CHARS = cfg.ttsMaxChars;
-        VOICE_ADMIRAL_BARGE_IN = lib.boolToString cfg.bargeIn;
-        VOICE_ADMIRAL_BARGE_IN_DELAY = cfg.bargeInDelay;
-        VOICE_ADMIRAL_BARGE_IN_MIN_SPEECH = cfg.bargeInMinSpeech;
-        VOICE_ADMIRAL_BARGE_IN_ACK = cfg.bargeInAck;
         VOICE_ADMIRAL_WHISPER_MODEL = cfg.whisperModel;
         VOICE_ADMIRAL_WHISPER_LANGUAGE = cfg.whisperLanguage;
         VOICE_ADMIRAL_NOTIFY_APP_NAME = cfg.notifyAppName;
