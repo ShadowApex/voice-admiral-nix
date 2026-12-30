@@ -115,6 +115,8 @@
                 test -x "${pkgs.voice-admiral}/bin/voice-admiral"
                 test "${svc.environment.VOICE_ADMIRAL_TTS_BACKEND}" = piper
                 test "${svc.environment.VOICE_ADMIRAL_WAKE_SILENCE_END}" = 1
+                test "${svc.environment.VOICE_ADMIRAL_BARGE_IN}" = true
+                awk -v s="${svc.environment.VOICE_ADMIRAL_BARGE_IN_MIN_SPEECH}" 'BEGIN{exit !(s+0 == 0.5)}'
                 test -n "${svc.environment.VOICE_ADMIRAL_PIPER_MODEL}"
                 test "${kittenSvc.environment.VOICE_ADMIRAL_TTS_BACKEND}" = kitten
                 test "${kittenSvc.environment.VOICE_ADMIRAL_VOICE}" = Bella

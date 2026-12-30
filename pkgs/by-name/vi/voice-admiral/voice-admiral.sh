@@ -9,6 +9,9 @@
 # desktop notification.
 # Returns to wake-word listening after "Go to sleep" or an idle timeout.
 #
+# While pi computes and the answer synthesizes (the silent phases), the
+# microphone stays open: speaking interrupts the answer (barge-in).
+#
 # All knobs are environment variables, normally set by the NixOS module.
 
 set -euo pipefail
@@ -26,6 +29,9 @@ WAKE_SILENCE_END="${VOICE_ADMIRAL_WAKE_SILENCE_END:-1}" # trailing silence (s) e
 SILENCE_END="${VOICE_ADMIRAL_SILENCE_END:-2}"      # trailing silence (s) that ends an utterance
 VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:--40}" # svar activation threshold (dB RMS below full scale)
 MAX_UTTERANCE="${VOICE_ADMIRAL_MAX_UTTERANCE:-30}" # hard cap on one recording (seconds)
+BARGE_IN="${VOICE_ADMIRAL_BARGE_IN:-1}"           # 1 lets the user interrupt processing by speaking
+BARGE_MIN_SPEECH="${VOICE_ADMIRAL_BARGE_IN_MIN_SPEECH:-0.5}" # sustained speech (s) that counts as an interrupt
+BARGE_ACK="${VOICE_ADMIRAL_BARGE_IN_ACK:-Yes?}"   # spoken when an interrupt lands
 TTS_MAX_CHARS="${VOICE_ADMIRAL_TTS_MAX_CHARS-400}" # cap on characters spoken per answer (0 disables)
 WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
 DEBUG="${VOICE_ADMIRAL_DEBUG:-}"
@@ -105,6 +111,10 @@ mkdir -p "$STATE_DIR"
 
 WAKE_PHRASE_LC="$(printf '%s' "$WAKE_PHRASE" | lower)"
 SLEEP_PHRASE_LC="$(printf '%s' "$SLEEP_PHRASE" | lower)"
+BARGE_IN_ENABLED=0
+{ [ "$BARGE_IN" = 1 ] || [ "$BARGE_IN" = true ]; } && BARGE_IN_ENABLED=1
+# 16 kHz 16-bit mono is 32000 bytes/s.
+BARGE_MIN_BYTES="$(awk -v s="$BARGE_MIN_SPEECH" 'BEGIN{printf "%d\n", 32000 * s}')"
 
 # ---------------------------------------------------------------- output ---
 clamp_text() {
@@ -150,24 +160,38 @@ speak() {
   # Synthesize with the configured backend, then play the wav with ffplay.
   # When a notification text is given it is shown after synthesis, just as
   # speech begins. The notification keeps the full text even when the spoken
-  # form is clamped.
+  # form is clamped. A third argument of 1 watches for barge-in during
+  # synthesis (the slow, silent phase): the user talking cuts the answer short
+  # and speak returns 1 so the caller can handle the interruption.
   local text="$1"
   local notification="${2:-}"
+  local barge="${3:-}"
   local out="$RESPONSE_WAV"
   local log="$work_dir/$TTS_BACKEND.log"
   [ -n "$out" ] || out="$work_dir/response.wav"
   text="$(clamp_text "$text")"
   debug "speak: $text"
-  if "synth_$TTS_BACKEND" "$text" "$out" >"$log" 2>&1; then
-    if [ -n "$notification" ]; then
-      notify "$notification"
+  "synth_$TTS_BACKEND" "$text" "$out" >"$log" 2>&1 &
+  local synth_pid=$! rc=0
+  if [ "$barge" = 1 ]; then
+    wait_with_barge_in "$synth_pid" || rc=$?
+    if [ "$rc" = 200 ]; then
+      debug "speak: user interrupted synthesis"
+      return 1
     fi
-    debug "speak: playing $out"
-    ffplay -nodisp -autoexit -loglevel quiet "$out" 2>/dev/null || true
   else
+    wait "$synth_pid" || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
     printf 'voice-admiral: %s failed for text: %s\n' "$TTS_BACKEND" "$text" >&2
     tail -n 5 "$log" >&2
+    return 0
   fi
+  if [ -n "$notification" ]; then
+    notify "$notification"
+  fi
+  debug "speak: playing $out"
+  ffplay -nodisp -autoexit -loglevel quiet "$out" 2>/dev/null || true
 }
 
 notify() {
@@ -247,6 +271,42 @@ listen_utterance() {
   printf '%s\n' "$transcript"
 }
 
+# ---------------------------------------------------------------- barge-in -
+wait_with_barge_in() {
+  # Wait for the given pid. While it runs, a background svar watches the
+  # microphone; sustained speech (BARGE_MIN_SPEECH seconds) kills the process
+  # and returns 200. Returns the process' exit status otherwise. Barge-in is
+  # only ever watched during the silent phases (pi compute, TTS synthesis),
+  # so the assistant's own speech can never re-trigger the microphone.
+  local pid="$1" rc=0 interrupted=0 svar_pid=""
+  local base="$work_dir/barge"
+  if [ "$BARGE_IN_ENABLED" = 1 ]; then
+    rm -f "$base.wav"
+    svar -t wav -r 16000 -c 1 -f s16le -l "$VAD_THRESHOLD" -o 0.2 "$base" \
+      >"$work_dir/barge.log" 2>&1 &
+    svar_pid=$!
+  fi
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ -n "$svar_pid" ] &&
+      [ "$(wc -c <"$base.wav" 2>/dev/null || echo 0)" -ge "$BARGE_MIN_BYTES" ]; then
+      interrupted=1
+      break
+    fi
+    sleep 0.25
+  done
+  if [ -n "$svar_pid" ]; then
+    kill "$svar_pid" 2>/dev/null || true
+    wait "$svar_pid" 2>/dev/null || true
+  fi
+  if [ "$interrupted" = 1 ]; then
+    debug "barge-in: interrupting pid $pid"
+    kill "$pid" 2>/dev/null || true
+  fi
+  wait "$pid" 2>/dev/null || rc=$?
+  [ "$interrupted" = 1 ] && return 200
+  return "$rc"
+}
+
 # ---------------------------------------------------------------- session --
 conversation() {
   speak "$GREETING"
@@ -284,10 +344,22 @@ conversation() {
     local pi_args=(--print --session-id "$session_id" --append-system-prompt "$PI_SYSTEM_PROMPT")
     [ -n "$PI_MODEL" ] && pi_args+=(--model "$PI_MODEL")
     debug "pi: asking: $text (model: ${PI_MODEL:-default})"
-    answer="$(pi "${pi_args[@]}" -- "$text" 2>>"$STATE_DIR/pi.log" || true)"
+    pi "${pi_args[@]}" -- "$text" >"$work_dir/answer" 2>>"$STATE_DIR/pi.log" &
+    local pi_pid=$! rc=0
+    wait_with_barge_in "$pi_pid" || rc=$?
+    if [ "$rc" = 200 ]; then
+      debug "conversation: user interrupted pi"
+      last_activity="$(date +%s)"
+      speak "$BARGE_ACK"
+      continue
+    fi
+    answer="$(cat "$work_dir/answer" 2>/dev/null || true)"
     debug "pi: answer: ${answer:-<empty>}"
     if [ -n "${answer//[[:space:]]/}" ]; then
-      speak "$answer" "Admiral: $answer"
+      speak "$answer" "Admiral: $answer" 1 || {
+        last_activity="$(date +%s)"
+        speak "$BARGE_ACK"
+      }
     fi
   done
 }
