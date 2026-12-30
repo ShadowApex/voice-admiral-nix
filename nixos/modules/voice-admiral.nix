@@ -185,6 +185,13 @@ in
       description = "Let the user interrupt the assistant while pi computes an answer and the answer is synthesized, simply by speaking.";
     };
 
+    bargeInDelay = lib.mkOption {
+      type = lib.types.numbers.between 0 30;
+      default = 3;
+      apply = toString;
+      description = "Seconds a processing phase (pi compute, answer synthesis) must run before barge-in is armed, so the tail of your last utterance and other transient noise do not interrupt the answer.";
+    };
+
     bargeInMinSpeech = lib.mkOption {
       type = lib.types.numbers.between 0.1 5.0;
       default = 0.5;
@@ -265,6 +272,7 @@ in
         VOICE_ADMIRAL_MAX_UTTERANCE = cfg.maxUtterance;
         VOICE_ADMIRAL_TTS_MAX_CHARS = cfg.ttsMaxChars;
         VOICE_ADMIRAL_BARGE_IN = lib.boolToString cfg.bargeIn;
+        VOICE_ADMIRAL_BARGE_IN_DELAY = cfg.bargeInDelay;
         VOICE_ADMIRAL_BARGE_IN_MIN_SPEECH = cfg.bargeInMinSpeech;
         VOICE_ADMIRAL_BARGE_IN_ACK = cfg.bargeInAck;
         VOICE_ADMIRAL_WHISPER_MODEL = cfg.whisperModel;
