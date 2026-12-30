@@ -3,9 +3,9 @@
 #
 # Voice Admiral — wake-word voice assistant.
 #
-# Loop: listen for a wake phrase (whisper.cpp) -> greet (kitten-tts) ->
-# transcribe the user's request -> ask pi (persistent session per wake
-# cycle) -> speak the answer (kitten-tts) and show a desktop notification.
+# Loop: listen for a wake phrase (whisper.cpp) -> greet (piper-tts or
+# kitten-tts) -> transcribe the user's request -> ask pi (persistent session
+# per wake cycle) -> speak the answer and show a desktop notification.
 # Returns to wake-word listening after "Go to sleep" or an idle timeout.
 #
 # All knobs are environment variables, normally set by the NixOS module.
@@ -17,6 +17,7 @@ WAKE_PHRASE="${VOICE_ADMIRAL_WAKE_PHRASE:-hey admiral}"
 SLEEP_PHRASE="${VOICE_ADMIRAL_SLEEP_PHRASE:-go to sleep}"
 GREETING="${VOICE_ADMIRAL_GREETING:-How can I help?}"
 FAREWELL="${VOICE_ADMIRAL_FAREWELL:-Going to sleep.}"
+TTS_BACKEND="${VOICE_ADMIRAL_TTS_BACKEND:-piper}" # piper | kitten
 VOICE="${VOICE_ADMIRAL_VOICE:-Kiki}"
 PRESET="${VOICE_ADMIRAL_PRESET:-expressive}"
 IDLE_TIMEOUT="${VOICE_ADMIRAL_IDLE_TIMEOUT:-60}"   # seconds
@@ -29,6 +30,8 @@ WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
 DEBUG="${VOICE_ADMIRAL_DEBUG:-}"
 
 WHISPER_MODEL="${VOICE_ADMIRAL_WHISPER_MODEL:-}" # ggml model .bin
+PIPER_MODEL="${VOICE_ADMIRAL_PIPER_MODEL:-}"     # piper voice .onnx
+PIPER_LENGTH_SCALE="${VOICE_ADMIRAL_PIPER_LENGTH_SCALE:-1.0}"
 TTS_ASSETS="${VOICE_ADMIRAL_TTS_ASSETS_DIR:-}"   # --assets dir
 TTS_DATA="${VOICE_ADMIRAL_TTS_DATA_DIR:-}"       # grammar data dir
 TTS_DECODER="${VOICE_ADMIRAL_TTS_DECODER:-}"     # --decoder (default|student_w4)
@@ -36,12 +39,20 @@ RESPONSE_WAV="${VOICE_ADMIRAL_RESPONSE_WAV:-/tmp/response.wav}"
 STATE_DIR="${VOICE_ADMIRAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/voice-admiral}"
 NOTIFY_APP_NAME="${VOICE_ADMIRAL_NOTIFY_APP_NAME:-Voice Admiral}"
 
-DEFAULT_SYSTEM_PROMPT='Your answer will be piped into a text-to-speech tool. Do not format the text with markdown or other types of formatting. The text-to-speech tool does, however, support expression control. Use it sparingly and only when it fits the conversation:
+SYSTEM_PROMPT_HEAD='Your answer will be piped into a text-to-speech tool. Do not format the text with markdown or other types of formatting.'
+SYSTEM_PROMPT_TAIL='Keep answers short and conversational; they are spoken, not read. Keep them terse.'
+KITTEN_EXPRESSION_PROMPT=' The text-to-speech tool does, however, support expression control. Use it sparingly and only when it fits the conversation:
 - Emotion: a leading tag sets the emotion for the whole line, e.g. "[joyful] We actually won the grant!". Recognised tags: [angry] [contemplative] [excited] [joyful] [mundane] [nervous] [sad] [stern] [surprised] [tender].
 - Vocal events: inline tags insert a non-verbal beat anywhere, e.g. "We won <laugh> I can hardly believe it.". Recognised tags: <gasp> <giggle> <growl> <gulp> <laugh> <pause> <scoff> <sigh> <sob> <um>.
 - Emphasis: triple parentheses stress a word or short phrase, e.g. "I told you (((never))) to open that door.".
-Example: "[joyful] We actually won the grant <laugh> I can (((hardly))) believe it!"
-Keep answers short and conversational; they are spoken, not read. Keep them terse.'
+Example: "[joyful] We actually won the grant <laugh> I can (((hardly))) believe it!"'
+
+# Piper reads plain text, so only KittenTTS is told about expression tags.
+if [ "$TTS_BACKEND" = kitten ]; then
+  DEFAULT_SYSTEM_PROMPT="$SYSTEM_PROMPT_HEAD$KITTEN_EXPRESSION_PROMPT $SYSTEM_PROMPT_TAIL"
+else
+  DEFAULT_SYSTEM_PROMPT="$SYSTEM_PROMPT_HEAD $SYSTEM_PROMPT_TAIL"
+fi
 
 PI_SYSTEM_PROMPT="${VOICE_ADMIRAL_PI_SYSTEM_PROMPT:-$DEFAULT_SYSTEM_PROMPT}"
 
@@ -60,8 +71,16 @@ require() {
   }
 }
 
+case "$TTS_BACKEND" in
+  piper) require piper ;;
+  kitten) require kitten-tts ;;
+  *)
+    printf 'voice-admiral: VOICE_ADMIRAL_TTS_BACKEND must be piper or kitten (got: %s)\n' "$TTS_BACKEND" >&2
+    exit 1
+    ;;
+esac
+
 require whisper-cli
-require kitten-tts
 require ffplay
 require arecord
 require sox
@@ -70,6 +89,11 @@ require pi
 
 if [ -z "$WHISPER_MODEL" ] || [ ! -f "$WHISPER_MODEL" ]; then
   printf 'voice-admiral: VOICE_ADMIRAL_WHISPER_MODEL must point to a whisper ggml model file (got: %s)\n' "$WHISPER_MODEL" >&2
+  exit 1
+fi
+
+if [ "$TTS_BACKEND" = piper ] && { [ -z "$PIPER_MODEL" ] || [ ! -f "$PIPER_MODEL" ]; }; then
+  printf 'voice-admiral: VOICE_ADMIRAL_PIPER_MODEL must point to a Piper .onnx voice model (got: %s)\n' "$PIPER_MODEL" >&2
   exit 1
 fi
 
@@ -84,9 +108,10 @@ VAD_EFFECTIVE="$VAD_THRESHOLD" # threshold actually used; raised by calibrate_va
 
 # ---------------------------------------------------------------- output ---
 clamp_text() {
-  # Truncate text that is too long before synthesis: this machine needs
-  # roughly 5 s of compute per second of speech, so long answers feel like
-  # the assistant froze. Prefer ending on a whole sentence.
+  # Truncate text that is too long before synthesis: synthesis is slow on
+  # this machine (kitten-tts needs roughly 5 s of compute per second of
+  # speech), so long answers feel like the assistant froze. Prefer ending on
+  # a whole sentence.
   local text
   text="$(printf '%s' "$1" | tr '\n' ' ')"
   if [ "$TTS_MAX_CHARS" -le 0 ] || [ "${#text}" -le "$TTS_MAX_CHARS" ]; then
@@ -105,29 +130,43 @@ clamp_text() {
   printf '%s' "${kept:-$cut}"
 }
 
-speak() {
-  # kitten-tts -> wav -> ffplay. When a notification text is given it is
-  # shown after synthesis, just as speech begins. The notification keeps
-  # the full text even when the spoken form is clamped.
-  local text="$1"
-  local notification="${2:-}"
-  local out="$RESPONSE_WAV"
-  [ -n "$out" ] || out="$work_dir/response.wav"
-  text="$(clamp_text "$text")"
+synth_piper() {
+  # Piper takes the text on stdin and writes the wav given with -f; the voice
+  # config is the .onnx.json file sitting next to the model.
+  local text="$1" out="$2"
+  printf '%s\n' "$text" | piper -m "$PIPER_MODEL" -f "$out" --length-scale "$PIPER_LENGTH_SCALE"
+}
+
+synth_kitten() {
+  local text="$1" out="$2"
   local args=(--text "$text" --voice "$VOICE" --preset "$PRESET" --output "$out")
   [ -n "$TTS_ASSETS" ] && args+=(--assets "$TTS_ASSETS")
   [ -n "$TTS_DATA" ] && args+=(--data "$TTS_DATA")
   [ -n "$TTS_DECODER" ] && args+=(--decoder "$TTS_DECODER")
+  kitten-tts "${args[@]}"
+}
+
+speak() {
+  # Synthesize with the configured backend, then play the wav with ffplay.
+  # When a notification text is given it is shown after synthesis, just as
+  # speech begins. The notification keeps the full text even when the spoken
+  # form is clamped.
+  local text="$1"
+  local notification="${2:-}"
+  local out="$RESPONSE_WAV"
+  local log="$work_dir/$TTS_BACKEND.log"
+  [ -n "$out" ] || out="$work_dir/response.wav"
+  text="$(clamp_text "$text")"
   debug "speak: $text"
-  if kitten-tts "${args[@]}" >"$work_dir/kitten-tts.log" 2>&1; then
+  if "synth_$TTS_BACKEND" "$text" "$out" >"$log" 2>&1; then
     if [ -n "$notification" ]; then
       notify "$notification"
     fi
     debug "speak: playing $out"
     ffplay -nodisp -autoexit -loglevel quiet "$out" 2>/dev/null || true
   else
-    printf 'voice-admiral: kitten-tts failed for text: %s\n' "$text" >&2
-    tail -n 5 "$work_dir/kitten-tts.log" >&2
+    printf 'voice-admiral: %s failed for text: %s\n' "$TTS_BACKEND" "$text" >&2
+    tail -n 5 "$log" >&2
   fi
 }
 

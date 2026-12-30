@@ -1,6 +1,6 @@
 # Voice Admiral
 
-A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](https://github.com/earendil-works/pi) answers, and [`kitten-tts-2-cpp`](https://github.com/KittenML/kitten-tts-2-cpp) speaks the reply (with a freedesktop notification popup). See [PLAN.md](PLAN.md) for the design.
+A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](https://github.com/earendil-works/pi) answers, and a text-to-speech backend speaks the reply (with a freedesktop notification popup). The backend is selectable: [`piper-tts`](https://github.com/OHF-Voice/piper1-gpl) by default, or [`kitten-tts-2-cpp`](https://github.com/KittenML/kitten-tts-2-cpp) for expressive speech. See [PLAN.md](PLAN.md) for the design.
 
 ## Components
 
@@ -8,7 +8,9 @@ A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](htt
 |---|---|---|
 | `whisper-cpp-vulkan` | speech-to-text (wake phrase + dictation, Vulkan backend) | nixpkgs |
 | `pi` (`pi-coding-agent`) | AI inference and tool calls | nixpkgs |
-| `kitten-tts-2-cpp` | text-to-speech | this flake (not in nixpkgs) |
+| `piper-tts` | default text-to-speech | nixpkgs |
+| `piper-voice-en-us-ryan-high` | default Piper voice (CC BY-NC-SA 4.0) | this flake (Hugging Face) |
+| `kitten-tts-2-cpp` | optional expressive text-to-speech | this flake (not in nixpkgs) |
 | `kitten-tts-2-model` | KittenTTS2 GGUF + decoder + voices | this flake (Hugging Face) |
 | `whisper-cpp-model-base-en` | default whisper ggml model | this flake (Hugging Face) |
 
@@ -28,16 +30,23 @@ A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](htt
       modules = [
         ./configuration.nix
         voice-admiral.nixosModules.default
-        ({ ... }: {
+        ({ pkgs, ... }: {
           # The model assets use the Stellon Labs community license.
           nixpkgs.config.allowUnfree = true;
+          # Provides pkgs.voice-admiral and the model packages used below.
+          nixpkgs.overlays = [ voice-admiral.overlays.default ];
 
           services.voice-admiral = {
             enable = true;
             wakePhrase = "hey admiral";
-            voice = "Kiki";
-            preset = "expressive";
             idleTimeout = 60;
+
+            # Default: piper with en_US-ryan-high. Use kitten for expression tags.
+            ttsBackend = "piper";
+            # piper.model = "${pkgs.piper-voice-en-us-ryan-high}/share/piper-voices/en_US-ryan-high.onnx";
+            # piper.lengthScale = 1.1; # slower speech
+            # kitten.voice = "Kiki";   # kitten backend only
+            # kitten.preset = "expressive";
           };
         })
       ];
@@ -48,24 +57,45 @@ A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](htt
 
 The service starts as a systemd **user** unit (`voice-admiral.service`); it needs a running user session with audio (PipeWire/PulseAudio) and a D-Bus session for `notify-send`. `pi` ships with the service (nixpkgs `pi-coding-agent`); its auth/config lives in the user's home as usual.
 
+## Choosing a TTS backend
+
+| | `piper` (default) | `kitten` |
+|---|---|---|
+| Package | nixpkgs `piper-tts` | this flake `kitten-tts-2-cpp` |
+| Speed | fast (sub-second for a sentence) | slow: ~5 s of compute per second of speech |
+| Options | `piper.model`, `piper.lengthScale` | `kitten.model`, `kitten.voice`, `kitten.preset`, `kitten.decoder`, `kitten.grammarData` |
+| Expression | plain text only | `[joyful]`, `<laugh>`, `(((emphasis)))` |
+| Default model | `piper-voice-en-us-ryan-high` (CC BY-NC-SA 4.0) | `kitten-tts-2-model` (Stellon Labs community license) |
+
+Backend-specific settings live under `services.voice-admiral.piper.*` and `services.voice-admiral.kitten.*`; only the set matching `ttsBackend` is passed to the service. The old top-level KittenTTS options (`voice`, `preset`, `ttsModel`, `ttsDecoder`, `ttsGrammarData`) still resolve through `mkRenamedOptionModule`, with a warning.
+
+Both model licenses are non-commercial/non-free, so `nixpkgs.config.allowUnfree = true;` is required either way. The system prompt handed to `pi` only mentions KittenTTS expression tags when `ttsBackend = "kitten"`, so Piper never reads tags aloud.
+
 ## Running manually
 
 ```sh
 export VOICE_ADMIRAL_WHISPER_MODEL=$(nix build --no-link --print-out-paths .#whisper-cpp-model-base-en)/share/whisper-cpp/models/ggml-base.en.bin
+
+# Piper (default backend)
+export VOICE_ADMIRAL_PIPER_MODEL=$(nix build --no-link --print-out-paths .#piper-voice-en-us-ryan-high)/share/piper-voices/en_US-ryan-high.onnx
+
+# Or KittenTTS
+export VOICE_ADMIRAL_TTS_BACKEND=kitten
 export VOICE_ADMIRAL_TTS_ASSETS_DIR=$(nix build --no-link --print-out-paths .#kitten-tts-2-model)
 export VOICE_ADMIRAL_TTS_DATA_DIR=$(nix build --no-link --print-out-paths .#kitten-tts-2-cpp.grammarData)
+
 nix run .#voice-admiral
 ```
 
 Set `VOICE_ADMIRAL_DEBUG=1` (or `services.voice-admiral.debug = true;`) to log every listen, transcript, utterance, and pi call to stderr / the service journal.
 
-The model assets (~1.6 GB) are fetched into the Nix store on first build; after that `kitten-tts` runs fully offline via `--assets`.
+The model assets (~1.6 GB for KittenTTS, ~115 MB for the Piper voice) are fetched into the Nix store on first build; after that synthesis runs fully offline.
 
 ## Conversation flow
 
 1. Wait: transcribe short mic chunks until the wake phrase appears.
 2. Speak the greeting; open a fresh `pi --session-id` conversation.
-3. Each turn: wait for you to start talking (sox silence detection), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, including KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))`) → speak with `--preset expressive`, play via `ffplay`, and `notify-send` the text.
+3. Each turn: wait for you to start talking (sox silence detection), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, plus KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))` when the kitten backend is selected) → speak with the configured backend, play via `ffplay`, and `notify-send` the text.
 4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell and return to step 1 (the pi session is not reused).
 
 ## Tuning end-of-speech detection

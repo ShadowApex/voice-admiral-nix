@@ -7,10 +7,33 @@
 
 let
   cfg = config.services.voice-admiral;
+  optionPath = [
+    "services"
+    "voice-admiral"
+  ];
+
+  # The KittenTTS knobs moved from the top level into the `kitten` set.
+  kittenOption =
+    old: new:
+    lib.mkRenamedOptionModule (optionPath ++ [ old ]) (
+      optionPath
+      ++ [
+        "kitten"
+        new
+      ]
+    );
 in
 {
+  imports = [
+    (kittenOption "voice" "voice")
+    (kittenOption "preset" "preset")
+    (kittenOption "ttsModel" "model")
+    (kittenOption "ttsDecoder" "decoder")
+    (kittenOption "ttsGrammarData" "grammarData")
+  ];
+
   options.services.voice-admiral = {
-    enable = lib.mkEnableOption "Voice Admiral, a whisper.cpp + pi + kitten-tts voice assistant user service";
+    enable = lib.mkEnableOption "Voice Admiral, a whisper.cpp + pi + Piper/KittenTTS voice assistant user service";
 
     wakePhrase = lib.mkOption {
       type = lib.types.str;
@@ -37,19 +60,78 @@ in
       description = "Spoken when the conversation ends.";
     };
 
-    voice = lib.mkOption {
-      type = lib.types.str;
-      default = "Kiki";
-      description = "KittenTTS voice name.";
+    ttsBackend = lib.mkOption {
+      type = lib.types.enum [
+        "piper"
+        "kitten"
+      ];
+      default = "piper";
+      description = ''
+        Text-to-speech backend, and so which of the `piper` or `kitten`
+        option sets applies. `piper` is nixpkgs's {package:piper-tts} (fast CPU
+        synthesis, plain text input); `kitten` uses `kitten-tts-2-cpp`, which
+        is slower but supports expression tags such as `[joyful]` and
+        `<laugh>`.
+      '';
     };
 
-    preset = lib.mkOption {
-      type = lib.types.enum [
-        "stable"
-        "expressive"
-      ];
-      default = "expressive";
-      description = "KittenTTS sampling preset.";
+    piper = {
+      model = lib.mkOption {
+        type = lib.types.path;
+        default = "${pkgs.piper-voice-en-us-ryan-high}/share/piper-voices/en_US-ryan-high.onnx";
+        defaultText = lib.literalExpression "pkgs.piper-voice-en-us-ryan-high";
+        description = "Piper voice model (.onnx); its .onnx.json config must sit next to it.";
+      };
+
+      lengthScale = lib.mkOption {
+        type = lib.types.number;
+        default = 1.0;
+        apply = toString;
+        description = "Speech duration multiplier; raise it (e.g. 1.2) for slower, lower it for faster speech.";
+      };
+    };
+
+    kitten = {
+      model = lib.mkOption {
+        type = lib.types.path;
+        default = pkgs.kitten-tts-2-model;
+        defaultText = lib.literalExpression "pkgs.kitten-tts-2-model";
+        description = "Directory with the KittenTTS2 native assets (passed as --assets).";
+      };
+
+      voice = lib.mkOption {
+        type = lib.types.str;
+        default = "Kiki";
+        description = "KittenTTS voice name.";
+      };
+
+      preset = lib.mkOption {
+        type = lib.types.enum [
+          "stable"
+          "expressive"
+        ];
+        default = "expressive";
+        description = "KittenTTS sampling preset.";
+      };
+
+      decoder = lib.mkOption {
+        type = lib.types.enum [
+          "default"
+          "student_w4"
+        ];
+        default = "student_w4";
+        description = ''
+          KittenTTS2 waveform decoder, passed as --decoder. The distilled
+          student_w4 decoder is smaller and synthesizes faster than default.
+        '';
+      };
+
+      grammarData = lib.mkOption {
+        type = lib.types.path;
+        default = pkgs.kitten-tts-2-cpp.grammarData;
+        defaultText = lib.literalExpression "pkgs.kitten-tts-2-cpp.grammarData";
+        description = "Prepared kitten-text-processing grammar data (passed as --data).";
+      };
     };
 
     idleTimeout = lib.mkOption {
@@ -105,32 +187,6 @@ in
       description = "Language passed to whisper (-l). Use auto for detection.";
     };
 
-    ttsModel = lib.mkOption {
-      type = lib.types.path;
-      default = pkgs.kitten-tts-2-model;
-      defaultText = lib.literalExpression "pkgs.kitten-tts-2-model";
-      description = "Directory with the KittenTTS2 native assets (passed as --assets).";
-    };
-
-    ttsDecoder = lib.mkOption {
-      type = lib.types.enum [
-        "default"
-        "student_w4"
-      ];
-      default = "student_w4";
-      description = ''
-        KittenTTS2 waveform decoder, passed as --decoder. The distilled
-        student_w4 decoder is smaller and synthesizes faster than default.
-      '';
-    };
-
-    ttsGrammarData = lib.mkOption {
-      type = lib.types.path;
-      default = pkgs.kitten-tts-2-cpp.grammarData;
-      defaultText = lib.literalExpression "pkgs.kitten-tts-2-cpp.grammarData";
-      description = "Prepared kitten-text-processing grammar data (passed as --data).";
-    };
-
     extraSystemPrompt = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -169,8 +225,7 @@ in
         VOICE_ADMIRAL_SLEEP_PHRASE = cfg.sleepPhrase;
         VOICE_ADMIRAL_GREETING = cfg.greeting;
         VOICE_ADMIRAL_FAREWELL = cfg.farewell;
-        VOICE_ADMIRAL_VOICE = cfg.voice;
-        VOICE_ADMIRAL_PRESET = cfg.preset;
+        VOICE_ADMIRAL_TTS_BACKEND = cfg.ttsBackend;
         VOICE_ADMIRAL_IDLE_TIMEOUT = cfg.idleTimeout;
         VOICE_ADMIRAL_LISTEN_CHUNK = cfg.listenChunk;
         VOICE_ADMIRAL_SILENCE_END = cfg.silenceEnd;
@@ -179,10 +234,18 @@ in
         VOICE_ADMIRAL_TTS_MAX_CHARS = cfg.ttsMaxChars;
         VOICE_ADMIRAL_WHISPER_MODEL = cfg.whisperModel;
         VOICE_ADMIRAL_WHISPER_LANGUAGE = cfg.whisperLanguage;
-        VOICE_ADMIRAL_TTS_ASSETS_DIR = cfg.ttsModel;
-        VOICE_ADMIRAL_TTS_DATA_DIR = cfg.ttsGrammarData;
-        VOICE_ADMIRAL_TTS_DECODER = cfg.ttsDecoder;
         VOICE_ADMIRAL_NOTIFY_APP_NAME = cfg.notifyAppName;
+      }
+      // lib.optionalAttrs (cfg.ttsBackend == "piper") {
+        VOICE_ADMIRAL_PIPER_MODEL = cfg.piper.model;
+        VOICE_ADMIRAL_PIPER_LENGTH_SCALE = cfg.piper.lengthScale;
+      }
+      // lib.optionalAttrs (cfg.ttsBackend == "kitten") {
+        VOICE_ADMIRAL_VOICE = cfg.kitten.voice;
+        VOICE_ADMIRAL_PRESET = cfg.kitten.preset;
+        VOICE_ADMIRAL_TTS_ASSETS_DIR = cfg.kitten.model;
+        VOICE_ADMIRAL_TTS_DATA_DIR = cfg.kitten.grammarData;
+        VOICE_ADMIRAL_TTS_DECODER = cfg.kitten.decoder;
       }
       // lib.optionalAttrs cfg.debug {
         VOICE_ADMIRAL_DEBUG = "1";

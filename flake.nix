@@ -1,5 +1,5 @@
 {
-  description = "Voice Admiral: whisper.cpp + pi + kitten-tts-2-cpp voice assistant service";
+  description = "Voice Admiral: whisper.cpp + pi + Piper/KittenTTS voice assistant service";
 
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
@@ -58,7 +58,7 @@
       # Instantiate the NixOS module with the service enabled to prove the
       # module and systemd user unit evaluate cleanly.
       moduleEval =
-        system:
+        system: serviceConfig:
         (inputs.nixpkgs.lib.nixosSystem {
           inherit system;
           modules = [
@@ -69,7 +69,8 @@
               services.voice-admiral = {
                 enable = true;
                 debug = true;
-              };
+              }
+              // serviceConfig;
             }
           ];
         }).config.systemd.user.services.voice-admiral;
@@ -95,7 +96,15 @@
           value =
             let
               pkgs = pkgsFor system;
-              svc = moduleEval system;
+              svc = moduleEval system { };
+              kittenSvc = moduleEval system {
+                ttsBackend = "kitten";
+                kitten.voice = "Bella";
+              };
+              legacySvc = moduleEval system {
+                ttsBackend = "kitten";
+                voice = "Bella";
+              };
             in
             {
               module-eval = pkgs.runCommand "voice-admiral-checks" { } ''
@@ -104,6 +113,13 @@
                 test "${svc.description}" = "Voice Admiral voice assistant"
                 test "${svc.serviceConfig.ExecStart}" = "${pkgs.voice-admiral}/bin/voice-admiral"
                 test -x "${pkgs.voice-admiral}/bin/voice-admiral"
+                test "${svc.environment.VOICE_ADMIRAL_TTS_BACKEND}" = piper
+                test -n "${svc.environment.VOICE_ADMIRAL_PIPER_MODEL}"
+                test "${kittenSvc.environment.VOICE_ADMIRAL_TTS_BACKEND}" = kitten
+                test "${kittenSvc.environment.VOICE_ADMIRAL_VOICE}" = Bella
+                test "${kittenSvc.environment.VOICE_ADMIRAL_TTS_ASSETS_DIR}" = "${pkgs.kitten-tts-2-model}"
+                # The pre-split flat option names must still resolve.
+                test "${legacySvc.environment.VOICE_ADMIRAL_VOICE}" = Bella
                 touch "$out"
               '';
             };
