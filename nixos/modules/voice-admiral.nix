@@ -100,8 +100,7 @@ in
   config = lib.mkIf cfg.enable {
     systemd.user.services.voice-admiral = {
       description = "Voice Admiral voice assistant";
-      # Requires users.users.<name>.enableGlobalUserServices (or an equivalent
-      # per-user enablement) so the unit is started for the user session.
+      # The user session must start user services for this unit to run.
       wantedBy = [ "default.target" ];
       unitConfig.After = [ "pipewire.service" "pulseaudio.service" ];
       serviceConfig = {

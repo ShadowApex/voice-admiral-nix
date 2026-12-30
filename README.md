@@ -39,9 +39,6 @@ A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](htt
             preset = "expressive";
             idleTimeout = 60;
           };
-
-          # User services from NixOS modules need global user services enabled.
-          users.users.you.enableGlobalUserServices = true;
         })
       ];
     };
