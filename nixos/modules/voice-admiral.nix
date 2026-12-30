@@ -188,6 +188,13 @@ in
       description = "Language passed to whisper (-l). Use auto for detection.";
     };
 
+    piModel = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "strata-gmktec/qwen3.8-flash-next-gyro-gyro-m";
+      description = "Model pattern passed to pi via --model. null keeps pi's own configured default model.";
+    };
+
     extraSystemPrompt = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -250,6 +257,9 @@ in
       }
       // lib.optionalAttrs cfg.debug {
         VOICE_ADMIRAL_DEBUG = "1";
+      }
+      // lib.optionalAttrs (cfg.piModel != null) {
+        VOICE_ADMIRAL_PI_MODEL = cfg.piModel;
       }
       // lib.optionalAttrs (cfg.extraSystemPrompt != null) {
         VOICE_ADMIRAL_PI_SYSTEM_PROMPT = cfg.extraSystemPrompt;

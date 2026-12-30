@@ -55,6 +55,7 @@ else
 fi
 
 PI_SYSTEM_PROMPT="${VOICE_ADMIRAL_PI_SYSTEM_PROMPT:-$DEFAULT_SYSTEM_PROMPT}"
+PI_MODEL="${VOICE_ADMIRAL_PI_MODEL:-}"      # pi --model pattern; empty keeps pi's own default
 
 # ---------------------------------------------------------------- setup ---
 debug() {
@@ -299,11 +300,10 @@ conversation() {
     fi
 
     notify "You: $text"
-    debug "pi: asking: $text"
-    answer="$(pi --print \
-      --session-id "$session_id" \
-      --append-system-prompt "$PI_SYSTEM_PROMPT" \
-      -- "$text" 2>>"$STATE_DIR/pi.log" || true)"
+    local pi_args=(--print --session-id "$session_id" --append-system-prompt "$PI_SYSTEM_PROMPT")
+    [ -n "$PI_MODEL" ] && pi_args+=(--model "$PI_MODEL")
+    debug "pi: asking: $text (model: ${PI_MODEL:-default})"
+    answer="$(pi "${pi_args[@]}" -- "$text" 2>>"$STATE_DIR/pi.log" || true)"
     debug "pi: answer: ${answer:-<empty>}"
     if [ -n "${answer//[[:space:]]/}" ]; then
       speak "$answer" "Admiral: $answer"

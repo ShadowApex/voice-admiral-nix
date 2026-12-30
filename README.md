@@ -44,6 +44,7 @@ A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](htt
 
             # Default: piper with en_US-ryan-high. Use kitten for expression tags.
             ttsBackend = "piper";
+            # piModel = "strata-gmktec/qwen3.8-flash-next-gyro-gyro-m"; # pi --model (default: pi's own config)
             # piper.model = "${pkgs.piper-voice-en-us-ryan-high}/share/piper-voices/en_US-ryan-high.onnx";
             # piper.lengthScale = 1.1; # slower speech
             # kitten.voice = "Kiki";   # kitten backend only
