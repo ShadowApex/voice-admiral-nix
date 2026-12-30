@@ -7,6 +7,7 @@
   ffmpeg_7,
   alsa-utils,
   sox,
+  gawk,
   libnotify,
   pi-coding-agent,
 }:
@@ -23,6 +24,7 @@ runCommand "voice-admiral"
       ffmpeg_7
       alsa-utils
       sox
+      gawk
       libnotify
       pi-coding-agent
     ];
@@ -46,6 +48,7 @@ runCommand "voice-admiral"
           ffmpeg_7
           alsa-utils
           sox
+          gawk
           libnotify
           pi-coding-agent
         ])

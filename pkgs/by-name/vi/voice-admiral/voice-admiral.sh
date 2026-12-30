@@ -64,6 +64,7 @@ require kitten-tts
 require ffplay
 require arecord
 require sox
+require awk
 require pi
 
 if [ -z "$WHISPER_MODEL" ] || [ ! -f "$WHISPER_MODEL" ]; then
