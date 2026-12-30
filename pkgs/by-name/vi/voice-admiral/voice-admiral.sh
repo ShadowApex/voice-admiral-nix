@@ -22,8 +22,9 @@ PRESET="${VOICE_ADMIRAL_PRESET:-expressive}"
 IDLE_TIMEOUT="${VOICE_ADMIRAL_IDLE_TIMEOUT:-60}"   # seconds
 LISTEN_CHUNK="${VOICE_ADMIRAL_LISTEN_CHUNK:-4}"    # seconds per wake-word listen chunk
 SILENCE_END="${VOICE_ADMIRAL_SILENCE_END:-1}"      # trailing silence (s) that ends an utterance
-VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:-2%}" # sox silence threshold (percent of full scale)
+VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:-2%}" # sox silence threshold floor (percent of full scale)
 MAX_UTTERANCE="${VOICE_ADMIRAL_MAX_UTTERANCE:-30}" # hard cap on one utterance (seconds)
+TTS_MAX_CHARS="${VOICE_ADMIRAL_TTS_MAX_CHARS-400}" # cap on characters spoken per answer (0 disables)
 WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
 DEBUG="${VOICE_ADMIRAL_DEBUG:-}"
 
@@ -77,15 +78,40 @@ mkdir -p "$STATE_DIR"
 
 WAKE_PHRASE_LC="$(printf '%s' "$WAKE_PHRASE" | lower)"
 SLEEP_PHRASE_LC="$(printf '%s' "$SLEEP_PHRASE" | lower)"
+VAD_EFFECTIVE="$VAD_THRESHOLD" # threshold actually used; raised by calibrate_vad
 
 # ---------------------------------------------------------------- output ---
+clamp_text() {
+  # Truncate text that is too long before synthesis: this machine needs
+  # roughly 5 s of compute per second of speech, so long answers feel like
+  # the assistant froze. Prefer ending on a whole sentence.
+  local text
+  text="$(printf '%s' "$1" | tr '\n' ' ')"
+  if [ "$TTS_MAX_CHARS" -le 0 ] || [ "${#text}" -le "$TTS_MAX_CHARS" ]; then
+    printf '%s' "$text"
+    return 0
+  fi
+  local cut="${text:0:TTS_MAX_CHARS}" kept
+  kept="$(printf '%s' "$cut" | awk -v min="$((TTS_MAX_CHARS / 2))" '{
+    for (i = length($0); i >= min; i--) {
+      c = substr($0, i, 1)
+      if (c == "." || c == "!" || c == "?") { print substr($0, 1, i); exit }
+    }
+    sub(/ [^ ]*$/, "", $0)
+    print $0
+  }')"
+  printf '%s' "${kept:-$cut}"
+}
+
 speak() {
   # kitten-tts -> wav -> ffplay. When a notification text is given it is
-  # shown after synthesis, just as speech begins.
+  # shown after synthesis, just as speech begins. The notification keeps
+  # the full text even when the spoken form is clamped.
   local text="$1"
   local notification="${2:-}"
   local out="$RESPONSE_WAV"
   [ -n "$out" ] || out="$work_dir/response.wav"
+  text="$(clamp_text "$text")"
   local args=(--text "$text" --voice "$VOICE" --preset "$PRESET" --output "$out")
   [ -n "$TTS_ASSETS" ] && args+=(--assets "$TTS_ASSETS")
   [ -n "$TTS_DATA" ] && args+=(--data "$TTS_DATA")
@@ -130,9 +156,33 @@ listen() {
 }
 
 transcribe() {
-  # Transcribe a wav file and return the text on stdout.
+  # Transcribe a wav file and return the text on stdout. Whisper emits
+  # bracket-only hallucinations ((baby cooing), [Silence], ...) for noise,
+  # so drop those lines.
   whisper-cli -m "$WHISPER_MODEL" -l "$WHISPER_LANGUAGE" -np -nt -t "${VOICE_ADMIRAL_WHISPER_THREADS:-$(nproc)}" "$wav" 2>/dev/null |
+    grep -vE '^[[:space:]]*[(<[].*[])>][[:space:]]*$' |
     grep -v '^[[:space:]]*$' || true
+}
+
+calibrate_vad() {
+  # Room noise above the VAD threshold fakes the start of an utterance and
+  # ends one during a dip, which loses questions. Measure one second of
+  # ambient audio and raise the effective threshold to twice its peak,
+  # capped at 15% so the user never has to shout.
+  local wav="$work_dir/noise.wav"
+  VAD_EFFECTIVE="$VAD_THRESHOLD"
+  rm -f "$wav"
+  arecord -q -r 16000 -c 1 -f S16_LE -d 1 "$wav" 2>/dev/null || return 0
+  [ -s "$wav" ] || return 0
+  VAD_EFFECTIVE="$(sox "$wav" -n stat 2>&1 |
+    awk -v floor="${VAD_THRESHOLD%\%}" '
+      /Maximum amplitude/ { noise = $3 * 200 }
+      END {
+        if (!(noise > floor)) noise = floor
+        if (noise > 15) noise = 15
+        printf "%.1f%%", noise
+      }')"
+  debug "vad: calibrated threshold $VAD_EFFECTIVE"
 }
 
 listen_utterance() {
@@ -147,7 +197,7 @@ listen_utterance() {
   rm -f "$wav"
   if ! sox -q -d -r 16000 -c 1 -b 16 "$wav" \
     trim 0 "$max_seconds" \
-    silence 1 0.1 "$VAD_THRESHOLD" 1 "$SILENCE_END" "$VAD_THRESHOLD" \
+    silence 1 0.1 "$VAD_EFFECTIVE" 1 "$SILENCE_END" "$VAD_EFFECTIVE" \
     2>"$work_dir/sox.err"; then
     debug "listen: sox failed: $(<"$work_dir/sox.err")"
     sleep 1
@@ -166,6 +216,7 @@ listen_utterance() {
 
 # ---------------------------------------------------------------- session --
 conversation() {
+  calibrate_vad
   speak "$GREETING"
   # One pi session id per wake cycle: context persists across turns and is
   # dropped when the service goes back to sleep.

@@ -76,7 +76,14 @@ in
     vadThreshold = lib.mkOption {
       type = lib.types.str;
       default = "2%";
-      description = "sox silence-detection threshold (percent of full scale) used to detect speech during a conversation.";
+      description = "Lower bound for the sox silence-detection threshold (percent of full scale); it is raised automatically to twice the measured ambient noise peak at the start of each conversation.";
+    };
+
+    ttsMaxChars = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 400;
+      apply = toString;
+      description = "Maximum characters of a pi answer that are spoken (the notification still shows the full text). 0 disables the cap.";
     };
 
     maxUtterance = lib.mkOption {
@@ -157,6 +164,7 @@ in
         VOICE_ADMIRAL_SILENCE_END = cfg.silenceEnd;
         VOICE_ADMIRAL_VAD_THRESHOLD = cfg.vadThreshold;
         VOICE_ADMIRAL_MAX_UTTERANCE = cfg.maxUtterance;
+        VOICE_ADMIRAL_TTS_MAX_CHARS = cfg.ttsMaxChars;
         VOICE_ADMIRAL_WHISPER_MODEL = cfg.whisperModel;
         VOICE_ADMIRAL_WHISPER_LANGUAGE = cfg.whisperLanguage;
         VOICE_ADMIRAL_TTS_ASSETS_DIR = cfg.ttsModel;
