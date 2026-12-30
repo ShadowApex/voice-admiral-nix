@@ -220,6 +220,8 @@ in
   config = lib.mkIf cfg.enable {
     systemd.user.services.voice-admiral = {
       description = "Voice Admiral voice assistant";
+      # Add the current system binaries to the service's PATH
+      path = [ "/run/current-system/sw" ];
       # The user session must start user services for this unit to run.
       wantedBy = [ "default.target" ];
       unitConfig.After = [
