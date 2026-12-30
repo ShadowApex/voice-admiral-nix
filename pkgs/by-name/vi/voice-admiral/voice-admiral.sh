@@ -22,6 +22,7 @@ PRESET="${VOICE_ADMIRAL_PRESET:-expressive}"
 IDLE_TIMEOUT="${VOICE_ADMIRAL_IDLE_TIMEOUT:-60}"          # seconds
 LISTEN_CHUNK="${VOICE_ADMIRAL_LISTEN_CHUNK:-4}"           # seconds per listen chunk
 WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
+DEBUG="${VOICE_ADMIRAL_DEBUG:-}"
 
 WHISPER_MODEL="${VOICE_ADMIRAL_WHISPER_MODEL:-}"          # ggml model .bin
 TTS_ASSETS="${VOICE_ADMIRAL_TTS_ASSETS_DIR:-}"            # --assets dir
@@ -40,6 +41,11 @@ Keep answers short and conversational; they are spoken, not read.'
 PI_SYSTEM_PROMPT="${VOICE_ADMIRAL_PI_SYSTEM_PROMPT:-$DEFAULT_SYSTEM_PROMPT}"
 
 # ---------------------------------------------------------------- setup ---
+debug() {
+    [ -n "$DEBUG" ] || return 0
+    printf 'voice-admiral[debug]: %s\n' "$*" >&2
+}
+
 lower() { tr '[:upper:]' '[:lower:]'; }
 
 require() {
@@ -77,7 +83,9 @@ speak() {
     local args=(--text "$text" --voice "$VOICE" --preset "$PRESET" --output "$out")
     [ -n "$TTS_ASSETS" ] && args+=(--assets "$TTS_ASSETS")
     [ -n "$TTS_DATA" ] && args+=(--data "$TTS_DATA")
+    debug "speak: $text"
     if kitten-tts "${args[@]}" >/dev/null 2>&1; then
+        debug "speak: playing $out"
         ffplay -nodisp -autoexit -loglevel quiet "$out" 2>/dev/null || true
     else
         printf 'voice-admiral: kitten-tts failed for text: %s\n' "$text" >&2
@@ -85,6 +93,7 @@ speak() {
 }
 
 notify() {
+    debug "notify: $1"
     command -v notify-send >/dev/null 2>&1 || return 0
     notify-send --app-name="$NOTIFY_APP_NAME" "Voice Admiral" "$1" 2>/dev/null || true
 }
@@ -94,11 +103,15 @@ listen() {
     # Record one chunk of audio and return its transcription on stdout.
     local seconds="$1"
     local wav="$work_dir/chunk.wav"
+    local transcript
+    debug "listen: recording ${seconds}s"
     rm -f "$wav"
     arecord -q -r 16000 -c 1 -f S16LE -d "$seconds" "$wav" 2>/dev/null || return 0
-    [ -s "$wav" ] || return 0
-    whisper-cli -m "$WHISPER_MODEL" -l "$WHISPER_LANGUAGE" -np -nt -t "${VOICE_ADMIRAL_WHISPER_THREADS:-$(nproc)}" "$wav" 2>/dev/null \
-        | grep -v '^[[:space:]]*$' || true
+    [ -s "$wav" ] || { debug "listen: no audio captured"; return 0; }
+    transcript="$(whisper-cli -m "$WHISPER_MODEL" -l "$WHISPER_LANGUAGE" -np -nt -t "${VOICE_ADMIRAL_WHISPER_THREADS:-$(nproc)}" "$wav" 2>/dev/null \
+        | grep -v '^[[:space:]]*$' || true)"
+    debug "listen: transcript: ${transcript:-<empty>}"
+    printf '%s\n' "$transcript"
 }
 
 # ---------------------------------------------------------------- session --
@@ -108,6 +121,7 @@ conversation() {
     # dropped when the service goes back to sleep.
     local session_id
     session_id="$(cat /proc/sys/kernel/random/uuid)"
+    debug "conversation: session $session_id"
     local last_activity now text answer
 
     while :; do
@@ -115,26 +129,34 @@ conversation() {
         while :; do
             now="$(date +%s)"
             if [ $((now - last_activity)) -ge "$IDLE_TIMEOUT" ]; then
+                debug "conversation: idle timeout after ${IDLE_TIMEOUT}s"
                 speak "$FAREWELL"
                 return 0
             fi
             text="$(listen "$LISTEN_CHUNK")"
             now="$(date +%s)"
-            [ $((now - last_activity)) -ge "$IDLE_TIMEOUT" ] && { speak "$FAREWELL"; return 0; }
+            if [ $((now - last_activity)) -ge "$IDLE_TIMEOUT" ]; then
+                debug "conversation: idle timeout after ${IDLE_TIMEOUT}s"
+                speak "$FAREWELL"
+                return 0
+            fi
             [ -n "${text//[[:space:]]/}" ] && break
         done
 
         last_activity="$(date +%s)"
         if [[ "$(printf '%s' "$text" | lower)" == *"$SLEEP_PHRASE_LC"* ]]; then
+            debug "conversation: sleep phrase detected"
             speak "$FAREWELL"
             return 0
         fi
 
         notify "You: $text"
+        debug "pi: asking: $text"
         answer="$(pi --print \
             --session-id "$session_id" \
             --append-system-prompt "$PI_SYSTEM_PROMPT" \
             -- "$text" 2>>"$STATE_DIR/pi.log" || true)"
+        debug "pi: answer: ${answer:-<empty>}"
         if [ -n "${answer//[[:space:]]/}" ]; then
             notify "Admiral: $answer"
             speak "$answer"
@@ -149,6 +171,7 @@ while :; do
     text="$(listen "$LISTEN_CHUNK")"
     if [ -n "${text//[[:space:]]/}" ] \
         && [[ "$(printf '%s' "$text" | lower)" == *"$WAKE_PHRASE_LC"* ]]; then
+        debug "wake phrase detected"
         conversation
     fi
 done

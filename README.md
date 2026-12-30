@@ -57,6 +57,8 @@ export VOICE_ADMIRAL_TTS_DATA_DIR=$(nix build --no-link --print-out-paths .#kitt
 nix run .#voice-admiral
 ```
 
+Set `VOICE_ADMIRAL_DEBUG=1` (or `services.voice-admiral.debug = true;`) to log every listen, transcript, utterance, and pi call to stderr / the service journal.
+
 The model assets (~1.6 GB) are fetched into the Nix store on first build; after that `kitten-tts` runs fully offline via `--assets`.
 
 ## Conversation flow

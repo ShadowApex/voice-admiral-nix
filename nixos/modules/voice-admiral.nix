@@ -1,4 +1,9 @@
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   cfg = config.services.voice-admiral;
@@ -39,7 +44,10 @@ in
     };
 
     preset = lib.mkOption {
-      type = lib.types.enum [ "stable" "expressive" ];
+      type = lib.types.enum [
+        "stable"
+        "expressive"
+      ];
       default = "expressive";
       description = "KittenTTS sampling preset.";
     };
@@ -95,6 +103,12 @@ in
       default = "Voice Admiral";
       description = "Freedesktop notification app name.";
     };
+
+    debug = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Log every listen, transcript, utterance, and pi call to the service journal.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -102,7 +116,10 @@ in
       description = "Voice Admiral voice assistant";
       # The user session must start user services for this unit to run.
       wantedBy = [ "default.target" ];
-      unitConfig.After = [ "pipewire.service" "pulseaudio.service" ];
+      unitConfig.After = [
+        "pipewire.service"
+        "pulseaudio.service"
+      ];
       serviceConfig = {
         ExecStart = "${pkgs.voice-admiral}/bin/voice-admiral";
         Restart = "always";
@@ -122,7 +139,11 @@ in
         VOICE_ADMIRAL_TTS_ASSETS_DIR = cfg.ttsModel;
         VOICE_ADMIRAL_TTS_DATA_DIR = cfg.ttsGrammarData;
         VOICE_ADMIRAL_NOTIFY_APP_NAME = cfg.notifyAppName;
-      } // lib.optionalAttrs (cfg.extraSystemPrompt != null) {
+      }
+      // lib.optionalAttrs cfg.debug {
+        VOICE_ADMIRAL_DEBUG = "1";
+      }
+      // lib.optionalAttrs (cfg.extraSystemPrompt != null) {
         VOICE_ADMIRAL_PI_SYSTEM_PROMPT = cfg.extraSystemPrompt;
       };
     };
