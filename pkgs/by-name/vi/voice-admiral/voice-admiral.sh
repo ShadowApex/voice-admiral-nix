@@ -80,8 +80,10 @@ SLEEP_PHRASE_LC="$(printf '%s' "$SLEEP_PHRASE" | lower)"
 
 # ---------------------------------------------------------------- output ---
 speak() {
-    # kitten-tts -> wav -> ffplay
+    # kitten-tts -> wav -> ffplay. When a notification text is given it is
+    # shown after synthesis, just as speech begins.
     local text="$1"
+    local notification="${2:-}"
     local out="$RESPONSE_WAV"
     [ -n "$out" ] || out="$work_dir/response.wav"
     local args=(--text "$text" --voice "$VOICE" --preset "$PRESET" --output "$out")
@@ -89,6 +91,9 @@ speak() {
     [ -n "$TTS_DATA" ] && args+=(--data "$TTS_DATA")
     debug "speak: $text"
     if kitten-tts "${args[@]}" >/dev/null 2>&1; then
+        if [ -n "$notification" ]; then
+            notify "$notification"
+        fi
         debug "speak: playing $out"
         ffplay -nodisp -autoexit -loglevel quiet "$out" 2>/dev/null || true
     else
@@ -197,8 +202,7 @@ conversation() {
             -- "$text" 2>>"$STATE_DIR/pi.log" || true)"
         debug "pi: answer: ${answer:-<empty>}"
         if [ -n "${answer//[[:space:]]/}" ]; then
-            notify "Admiral: $answer"
-            speak "$answer"
+            speak "$answer" "Admiral: $answer"
         fi
     done
 }
