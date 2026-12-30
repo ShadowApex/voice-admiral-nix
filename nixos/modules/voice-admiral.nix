@@ -150,15 +150,16 @@ in
 
     silenceEnd = lib.mkOption {
       type = lib.types.number;
-      default = 1;
+      default = 2;
       apply = toString;
       description = "Seconds of trailing silence that mark the end of the user's utterance during a conversation.";
     };
 
     vadThreshold = lib.mkOption {
-      type = lib.types.str;
-      default = "2%";
-      description = "Lower bound for the sox silence-detection threshold (percent of full scale); it is raised automatically to twice the measured ambient noise peak at the start of each conversation.";
+      type = lib.types.numbers.between 0.1 20.0;
+      default = 3;
+      apply = toString;
+      description = "sox VAD trigger level, in dB above the adaptive background-noise estimate. Raise it if room noise keeps the assistant listening; lower it if quiet speech never triggers.";
     };
 
     ttsMaxChars = lib.mkOption {

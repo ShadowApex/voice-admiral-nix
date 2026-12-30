@@ -95,15 +95,17 @@ The model assets (~1.6 GB for KittenTTS, ~115 MB for the Piper voice) are fetche
 
 1. Wait: transcribe short mic chunks until the wake phrase appears.
 2. Speak the greeting; open a fresh `pi --session-id` conversation.
-3. Each turn: wait for you to start talking (sox silence detection), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, plus KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))` when the kitten backend is selected) → speak with the configured backend, play via `ffplay`, and `notify-send` the text.
+3. Each turn: wait for you to start talking (sox VAD), record until `silenceEnd` seconds of trailing silence say the question is finished, then transcribe → ask `pi` (with a TTS-shaped system prompt, plus KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))` when the kitten backend is selected) → speak with the configured backend, play via `ffplay`, and `notify-send` the text.
 4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell and return to step 1 (the pi session is not reused).
 
-## Tuning end-of-speech detection
+## Tuning speech detection
 
 | Option | Env var | Default | Meaning |
 |---|---|---|---|
-| `silenceEnd` | `VOICE_ADMIRAL_SILENCE_END` | `1` | Seconds of trailing silence that end an utterance. Raise it if the assistant interrupts you mid-thought. |
-| `vadThreshold` | `VOICE_ADMIRAL_VAD_THRESHOLD` | `2%` | sox silence threshold (percent of full scale). Raise it if room noise keeps the assistant listening, lower it if quiet speech never triggers. |
+| `silenceEnd` | `VOICE_ADMIRAL_SILENCE_END` | `2` | Seconds of trailing silence that end an utterance. Raise it if the assistant interrupts you mid-thought. |
+| `vadThreshold` | `VOICE_ADMIRAL_VAD_THRESHOLD` | `3` | sox `vad` trigger level, in dB above the adaptive background-noise estimate. Raise it if room noise keeps the assistant listening, lower it if quiet speech never triggers. |
 | `maxUtterance` | `VOICE_ADMIRAL_MAX_UTTERANCE` | `30` | Hard cap on one utterance, so a noisy room cannot keep the microphone open forever. |
+
+The `vad` effect estimates the background noise by itself, tolerates pauses of up to 0.5 s inside an utterance, and keeps 0.3 s of audio before the trigger so the first words are not clipped.
 
 The wake-word phase is unchanged: it still transcribes `listenChunk`-sized chunks. `arecord` handles that; `sox` (also in the package's runtime PATH) handles the VAD recording.

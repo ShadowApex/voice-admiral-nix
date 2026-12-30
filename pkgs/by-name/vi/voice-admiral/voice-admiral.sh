@@ -22,8 +22,8 @@ VOICE="${VOICE_ADMIRAL_VOICE:-Kiki}"
 PRESET="${VOICE_ADMIRAL_PRESET:-expressive}"
 IDLE_TIMEOUT="${VOICE_ADMIRAL_IDLE_TIMEOUT:-60}"   # seconds
 LISTEN_CHUNK="${VOICE_ADMIRAL_LISTEN_CHUNK:-4}"    # seconds per wake-word listen chunk
-SILENCE_END="${VOICE_ADMIRAL_SILENCE_END:-1}"      # trailing silence (s) that ends an utterance
-VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:-2%}" # sox silence threshold floor (percent of full scale)
+SILENCE_END="${VOICE_ADMIRAL_SILENCE_END:-2}"      # trailing silence (s) that ends an utterance
+VAD_THRESHOLD="${VOICE_ADMIRAL_VAD_THRESHOLD:-3}"  # sox vad trigger level (dB above the adaptive noise estimate)
 MAX_UTTERANCE="${VOICE_ADMIRAL_MAX_UTTERANCE:-30}" # hard cap on one utterance (seconds)
 TTS_MAX_CHARS="${VOICE_ADMIRAL_TTS_MAX_CHARS-400}" # cap on characters spoken per answer (0 disables)
 WHISPER_LANGUAGE="${VOICE_ADMIRAL_WHISPER_LANGUAGE:-en}"
@@ -104,7 +104,6 @@ mkdir -p "$STATE_DIR"
 
 WAKE_PHRASE_LC="$(printf '%s' "$WAKE_PHRASE" | lower)"
 SLEEP_PHRASE_LC="$(printf '%s' "$SLEEP_PHRASE" | lower)"
-VAD_EFFECTIVE="$VAD_THRESHOLD" # threshold actually used; raised by calibrate_vad
 
 # ---------------------------------------------------------------- output ---
 clamp_text() {
@@ -207,32 +206,15 @@ transcribe() {
     grep -v '^[[:space:]]*$' || true
 }
 
-calibrate_vad() {
-  # Room noise above the VAD threshold fakes the start of an utterance and
-  # ends one during a dip, which loses questions. Measure one second of
-  # ambient audio and raise the effective threshold to twice its peak,
-  # capped at 15% so the user never has to shout.
-  local wav="$work_dir/noise.wav"
-  VAD_EFFECTIVE="$VAD_THRESHOLD"
-  rm -f "$wav"
-  arecord -q -r 16000 -c 1 -f S16_LE -d 1 "$wav" 2>/dev/null || return 0
-  [ -s "$wav" ] || return 0
-  VAD_EFFECTIVE="$(sox "$wav" -n stat 2>&1 |
-    awk -v floor="${VAD_THRESHOLD%\%}" '
-      /Maximum amplitude/ { noise = $3 * 200 }
-      END {
-        if (!(noise > floor)) noise = floor
-        if (noise > 15) noise = 15
-        printf "%.1f%%", noise
-      }')"
-  debug "vad: calibrated threshold $VAD_EFFECTIVE"
-}
-
 listen_utterance() {
   # Wait for the user to start talking, then record until SILENCE_END seconds
   # of trailing silence (or max_seconds of total wait + speech, whichever
   # comes first) and return the transcription of the utterance on stdout.
   # Prints nothing when no utterance was detected.
+  #
+  # sox's vad effect, unlike its silence filter, tracks the ambient noise
+  # floor by itself, keeps short pauses inside an utterance (-g), and includes
+  # pre-trigger audio (-p) so the first words are not clipped.
   local max_seconds="$1"
   local wav="$work_dir/utterance.wav"
   local transcript
@@ -240,15 +222,15 @@ listen_utterance() {
   rm -f "$wav"
   if ! sox -q -d -r 16000 -c 1 -b 16 "$wav" \
     trim 0 "$max_seconds" \
-    silence 1 0.1 "$VAD_EFFECTIVE" 1 "$SILENCE_END" "$VAD_EFFECTIVE" \
+    vad -t "$VAD_THRESHOLD" -s "$SILENCE_END" -g 0.5 -p 0.3 \
     2>"$work_dir/sox.err"; then
     debug "listen: sox failed: $(<"$work_dir/sox.err")"
     sleep 1
     return 0
   fi
-  # 16 kHz 16-bit mono is 32000 bytes/s; a header plus under 0.5 s of audio
-  # means nothing worth transcribing was captured.
-  if [ "$(wc -c <"$wav" 2>/dev/null || echo 0)" -lt 16000 ]; then
+  # 16 kHz 16-bit mono is 32000 bytes/s; a stub of well under a second means
+  # no real utterance was captured.
+  if [ "$(wc -c <"$wav" 2>/dev/null || echo 0)" -lt 4000 ]; then
     debug "listen: no utterance detected"
     return 0
   fi
@@ -259,7 +241,6 @@ listen_utterance() {
 
 # ---------------------------------------------------------------- session --
 conversation() {
-  calibrate_vad
   speak "$GREETING"
   # One pi session id per wake cycle: context persists across turns and is
   # dropped when the service goes back to sleep.
