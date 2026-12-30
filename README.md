@@ -1,0 +1,70 @@
+# Voice Admiral
+
+A voice assistant for NixOS: `whisper.cpp` listens for a wake phrase, [`pi`](https://github.com/badlogic/pi-mono) answers, and [`kitten-tts-2-cpp`](https://github.com/KittenML/kitten-tts-2-cpp) speaks the reply (with a freedesktop notification popup). See [PLAN.md](PLAN.md) for the design.
+
+## Components
+
+| Component | Role | Source |
+|---|---|---|
+| `whisper-cpp` | speech-to-text (wake phrase + dictation) | nixpkgs |
+| `pi` (`pi-coding-agent`) | AI inference and tool calls | nixpkgs |
+| `kitten-tts-2-cpp` | text-to-speech | this flake (not in nixpkgs) |
+| `kitten-tts-2-model` | KittenTTS2 GGUF + decoder + voices | this flake (Hugging Face) |
+| `whisper-cpp-model-base-en` | default whisper ggml model | this flake (Hugging Face) |
+
+## Usage as a NixOS input
+
+```nix
+# flake.nix of your system
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    voice-admiral.url = "github:ShadowApex/voice-admiral-nix";
+  };
+
+  outputs = { self, nixpkgs, voice-admiral, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        voice-admiral.nixosModules.default
+        ({ ... }: {
+          # The model assets use the Stellon Labs community license.
+          nixpkgs.config.allowUnfree = true;
+
+          services.voice-admiral = {
+            enable = true;
+            wakePhrase = "hey admiral";
+            voice = "Kiki";
+            preset = "expressive";
+            idleTimeout = 60;
+          };
+
+          # User services from NixOS modules need global user services enabled.
+          users.users.you.enableGlobalUserServices = true;
+        })
+      ];
+    };
+  };
+}
+```
+
+The service starts as a systemd **user** unit (`voice-admiral.service`); it needs a running user session with audio (PipeWire/PulseAudio) and a D-Bus session for `notify-send`. `pi` ships with the service (nixpkgs `pi-coding-agent`); its auth/config lives in the user's home as usual.
+
+## Running manually
+
+```sh
+export VOICE_ADMIRAL_WHISPER_MODEL=$(nix build --no-link --print-out-paths .#whisper-cpp-model-base-en)/share/whisper-cpp/models/ggml-base.en.bin
+export VOICE_ADMIRAL_TTS_ASSETS_DIR=$(nix build --no-link --print-out-paths .#kitten-tts-2-model)
+export VOICE_ADMIRAL_TTS_DATA_DIR=$(nix build --no-link --print-out-paths .#kitten-tts-2-cpp.grammarData)
+nix run .#voice-admiral
+```
+
+The model assets (~1.6 GB) are fetched into the Nix store on first build; after that `kitten-tts` runs fully offline via `--assets`.
+
+## Conversation flow
+
+1. Wait: transcribe short mic chunks until the wake phrase appears.
+2. Speak the greeting; open a fresh `pi --session-id` conversation.
+3. Each turn: transcribe → ask `pi` (with a TTS-shaped system prompt, including KittenTTS expression controls like `[joyful]`, `<laugh>`, `(((emphasis)))`) → speak with `--preset expressive`, play via `ffplay`, and `notify-send` the text.
+4. On "go to sleep" or `idleTimeout` seconds of silence, speak the farewell and return to step 1 (the pi session is not reused).

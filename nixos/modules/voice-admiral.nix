@@ -1,0 +1,131 @@
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.services.voice-admiral;
+in
+{
+  options.services.voice-admiral = {
+    enable = lib.mkEnableOption "Voice Admiral, a whisper.cpp + pi + kitten-tts voice assistant user service";
+
+    wakePhrase = lib.mkOption {
+      type = lib.types.str;
+      default = "hey admiral";
+      example = "hey mycroft";
+      description = "Phrase (case-insensitive substring) that wakes the assistant.";
+    };
+
+    sleepPhrase = lib.mkOption {
+      type = lib.types.str;
+      default = "go to sleep";
+      description = "Phrase that ends the conversation and returns to wake-word listening.";
+    };
+
+    greeting = lib.mkOption {
+      type = lib.types.str;
+      default = "How can I help?";
+      description = "Spoken when the wake phrase is detected.";
+    };
+
+    farewell = lib.mkOption {
+      type = lib.types.str;
+      default = "Going to sleep.";
+      description = "Spoken when the conversation ends.";
+    };
+
+    voice = lib.mkOption {
+      type = lib.types.str;
+      default = "Kiki";
+      description = "KittenTTS voice name.";
+    };
+
+    preset = lib.mkOption {
+      type = lib.types.enum [ "stable" "expressive" ];
+      default = "expressive";
+      description = "KittenTTS sampling preset.";
+    };
+
+    idleTimeout = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 60;
+      apply = toString;
+      description = "Seconds of silence after which the assistant goes back to sleep.";
+    };
+
+    listenChunk = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 4;
+      apply = toString;
+      description = "Seconds of microphone audio transcribed per listen step.";
+    };
+
+    whisperModel = lib.mkOption {
+      type = lib.types.path;
+      default = "${pkgs.whisper-cpp-model-base-en}/share/whisper-cpp/models/ggml-base.en.bin";
+      description = "whisper.cpp ggml model file used for speech-to-text.";
+    };
+
+    whisperLanguage = lib.mkOption {
+      type = lib.types.str;
+      default = "en";
+      description = "Language passed to whisper (-l). Use auto for detection.";
+    };
+
+    ttsModel = lib.mkOption {
+      type = lib.types.path;
+      default = pkgs.kitten-tts-2-model;
+      defaultText = lib.literalExpression "pkgs.kitten-tts-2-model";
+      description = "Directory with the KittenTTS2 native assets (passed as --assets).";
+    };
+
+    ttsGrammarData = lib.mkOption {
+      type = lib.types.path;
+      default = pkgs.kitten-tts-2-cpp.grammarData;
+      defaultText = lib.literalExpression "pkgs.kitten-tts-2-cpp.grammarData";
+      description = "Prepared kitten-text-processing grammar data (passed as --data).";
+    };
+
+    extraSystemPrompt = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Override the system prompt appended to pi (TTS formatting + expression control instructions).";
+    };
+
+    notifyAppName = lib.mkOption {
+      type = lib.types.str;
+      default = "Voice Admiral";
+      description = "Freedesktop notification app name.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    systemd.user.services.voice-admiral = {
+      description = "Voice Admiral voice assistant";
+      # Requires users.users.<name>.enableGlobalUserServices (or an equivalent
+      # per-user enablement) so the unit is started for the user session.
+      wantedBy = [ "default.target" ];
+      unitConfig.After = [ "pipewire.service" "pulseaudio.service" ];
+      serviceConfig = {
+        ExecStart = "${pkgs.voice-admiral}/bin/voice-admiral";
+        Restart = "always";
+        RestartSec = 5;
+      };
+      environment = {
+        VOICE_ADMIRAL_WAKE_PHRASE = cfg.wakePhrase;
+        VOICE_ADMIRAL_SLEEP_PHRASE = cfg.sleepPhrase;
+        VOICE_ADMIRAL_GREETING = cfg.greeting;
+        VOICE_ADMIRAL_FAREWELL = cfg.farewell;
+        VOICE_ADMIRAL_VOICE = cfg.voice;
+        VOICE_ADMIRAL_PRESET = cfg.preset;
+        VOICE_ADMIRAL_IDLE_TIMEOUT = cfg.idleTimeout;
+        VOICE_ADMIRAL_LISTEN_CHUNK = cfg.listenChunk;
+        VOICE_ADMIRAL_WHISPER_MODEL = cfg.whisperModel;
+        VOICE_ADMIRAL_WHISPER_LANGUAGE = cfg.whisperLanguage;
+        VOICE_ADMIRAL_TTS_ASSETS_DIR = cfg.ttsModel;
+        VOICE_ADMIRAL_TTS_DATA_DIR = cfg.ttsGrammarData;
+        VOICE_ADMIRAL_NOTIFY_APP_NAME = cfg.notifyAppName;
+      } // lib.optionalAttrs (cfg.extraSystemPrompt != null) {
+        VOICE_ADMIRAL_PI_SYSTEM_PROMPT = cfg.extraSystemPrompt;
+      };
+    };
+  };
+}
